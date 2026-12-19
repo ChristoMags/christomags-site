@@ -1,0 +1,2 @@
+(function(){{{{postScript}}}
+document.getElementById('pn').onclick=function(){sitePrompt('Name your playlist').then(function(n){if(n)pl({act:'create',name:n}).then(function(j){if(j.ok)location.href='/yt/playlist?l='+j.id})})}})()

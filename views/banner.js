@@ -1,0 +1,1 @@
+(function(){var k='ann{{{extra}}}',a=document.getElementById('ann');try{if(localStorage.getItem(k))a.remove()}catch(e){}document.getElementById('annx').onclick=function(){try{localStorage.setItem(k,'1')}catch(e){}a.remove()}})()

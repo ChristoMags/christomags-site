@@ -1,0 +1,18 @@
+(function(){var notes={{{notesJson}}},cur=null,tm=null,dirty=false,$=function(i){return document.getElementById(i)};
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function ago(t){var s=Math.floor((Date.now()-t)/1000);if(s<60)return 'just now';if(s<3600)return Math.floor(s/60)+'m ago';if(s<86400)return Math.floor(s/3600)+'h ago';return new Date(t).toLocaleDateString()}
+function api(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json()})}
+function list(){$('nK').textContent=notes.length+' / {{{noteMax}}} notes';var q=$('nQ').value.toLowerCase(),l=notes.filter(function(n){return !q||(n.title+' '+n.text).toLowerCase().indexOf(q)>=0});
+ $('nL').innerHTML=l.length?l.map(function(n){return '<button type="button" class="ni'+(cur&&cur.id===n.id?' on':'')+'" data-i="'+n.id+'"><b>'+esc(n.title||'Untitled')+'</b><small>'+esc((n.text||'No text').replace(/\s+/g,' ').slice(0,60))+' · '+ago(n.t)+'</small></button>'}).join(''):'<span class="mu" style="font-size:13.5px">'+(notes.length?'No matches.':'No notes yet. Press New to write your first one.')+'</span>';
+ document.querySelectorAll('.ni').forEach(function(b){b.onclick=function(){flush().then(function(){pick(b.dataset.i)})}})}
+function pick(i){cur=notes.filter(function(n){return n.id===i})[0]||null;show()}
+function show(){var on=!!cur;$('nT').disabled=$('nB').disabled=$('nD').disabled=!on;$('nT').value=on?cur.title:'';$('nB').value=on?cur.text:'';$('nS').textContent=on?'':'Pick a note or press New';cnt();list();if(on&&!cur.title&&!cur.text)$('nT').focus()}
+function cnt(){$('nC').textContent=$('nB').value.length?$('nB').value.length+' / {{{noteChars2}}}':''}
+function flush(){clearTimeout(tm);if(!dirty||!cur)return Promise.resolve();return save()}
+function save(){dirty=false;$('nS').textContent='Saving…';var c=cur,t=$('nT').value,b=$('nB').value;return api('/api/me/notesave',{id:c.id,title:t,text:b}).then(function(j){if(j.error){$('nS').textContent=j.error;dirty=true;return}c.title=j.note.title;c.text=j.note.text;c.t=j.note.t;notes.sort(function(x,y){return y.t-x.t});$('nS').textContent='Saved';list()}).catch(function(){dirty=true;$('nS').textContent='Could not save. Trying again…';tm=setTimeout(save,3000)})}
+function touch(){if(!cur)return;dirty=true;$('nS').textContent='Typing…';cnt();clearTimeout(tm);tm=setTimeout(save,800)}
+$('nT').oninput=$('nB').oninput=touch;$('nQ').oninput=list;
+$('nN').onclick=function(){flush().then(function(){return api('/api/me/notesave',{id:'',title:'',text:''})}).then(function(j){if(j.error){siteAlert(j.error);return}notes.unshift(j.note);cur=j.note;$('nQ').value='';show()})};
+$('nD').onclick=function(){if(!cur)return;siteConfirm('Delete this note? This can not be undone.').then(function(ok){if(!ok)return;var i=cur.id;dirty=false;clearTimeout(tm);api('/api/me/notedel',{id:i}).then(function(){notes=notes.filter(function(n){return n.id!==i});cur=notes[0]||null;show()})})};
+document.addEventListener('visibilitychange',function(){if(document.hidden&&dirty)save()});window.addEventListener('pagehide',function(){if(dirty&&cur)navigator.sendBeacon&&navigator.sendBeacon('/api/me/notesave',new Blob([JSON.stringify({id:cur.id,title:$('nT').value,text:$('nB').value})],{type:'application/json'}))});
+cur=notes[0]||null;show()})()

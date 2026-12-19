@@ -1,0 +1,2 @@
+(function(){var m=document.getElementById('pwm');function say(t,ok){m.textContent=t;m.className=ok?'ok':'bad'}
+document.getElementById('pwgo').onclick=function(){var a=pw0.value,b=pw1.value;if(b!==pw2.value)return say('The new passwords do not match',0);fetch('/api/me/password',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({old:a,new:b})}).then(function(r){return r.json()}).then(function(j){if(j.error)return say(j.error,0);pw0.value=pw1.value=pw2.value='';say('Password changed ✓',1)}).catch(function(){say('Could not change it',0)})}})()

@@ -1,0 +1,5 @@
+(function(){function p(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json()})}
+document.getElementById('fa').onclick=function(){p('/api/me/fav',{name:document.getElementById('fn').value,url:document.getElementById('fu').value}).then(function(j){if(j.error)document.getElementById('fm').textContent=j.error;else location.reload()})};
+document.querySelectorAll('[data-rm]').forEach(function(b){b.onclick=function(){p('/api/me/unfav',{url:b.dataset.rm}).then(function(){location.reload()})}});
+document.querySelectorAll('[data-star]').forEach(function(b){b.onclick=function(){p('/api/me/fav',{url:b.dataset.star}).then(function(){location.reload()})}});
+document.getElementById('hc').onclick=function(){p('/api/me/clearhistory',{}).then(function(){location.reload()})}})()

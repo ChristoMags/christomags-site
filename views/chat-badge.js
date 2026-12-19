@@ -1,0 +1,1 @@
+(function(){var b=document.getElementById('chatBadge');if(!b)return;function p(){fetch('/chat/unread').then(function(r){return r.json()}).then(function(j){b.textContent=j.total>0?(j.total>99?'99+':j.total):''}).catch(function(){})}p();setInterval(p,30000)})()

@@ -1,0 +1,13 @@
+<div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;flex-wrap:wrap">{{{avatar}}}<div><h1 style="margin:0" id="top">{{name}} <span class="mu" style="font-size:14px;font-weight:400">{{{adminTag}}}</span></h1><div class="mu" style="font-size:13.5px" id="stat">…</div></div><a class="btn sec sm" href="/admin" style="margin-left:auto">← Back to admin</a></div>
+{{{note}}}
+<div class="ig">
+<div class="card"><h2>Time on the site</h2><div id="time"></div><div class="bars" id="bars"></div><div class="mu" style="font-size:12px">Last 14 days. Counts time with a page open.</div></div>
+<div class="card"><h2>Counts</h2><div id="counts"></div></div>
+<div class="card"><h2>Time in games</h2><div id="play"></div></div>
+</div>
+<div class="card" style="margin-bottom:16px"><h2>Devices signed in</h2><div style="overflow-x:auto" id="sess"></div></div>
+<div class="card" style="margin-bottom:16px"><h2>Login history</h2><div style="overflow-x:auto" id="logins"></div></div>
+<div class="card"><h2>Timeline</h2>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><select class="sel" id="fk"><option value="">All types</option></select><input class="inp" id="fq" placeholder="Search this account's activity" style="flex:1;min-width:180px" autocomplete="off"><a class="btn sec sm" id="exp" href="#">⬇ Export CSV</a></div>
+<div class="tl" id="tl"></div><div style="margin-top:10px"><button class="btn sec sm" id="more" type="button" style="display:none">Load older</button></div>
+<p class="mu" style="font-size:12px;margin:12px 0 0">Direct messages: only the fact that one was sent is recorded, never what it said. This page also does not show the account's own browsing history.</p></div>

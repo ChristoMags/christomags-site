@@ -1,0 +1,12 @@
+# secrets and personal data: never commit these
+*.json
+!package.json
+!package-lock.json
+saves/
+backups/
+uploads/
+avatars/
+*.log
+# downloaded packages and game files (large, not ours)
+node_modules/
+games/

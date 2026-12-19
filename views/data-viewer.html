@@ -1,0 +1,7 @@
+<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px"><h1 style="margin:0">📊 Data viewer</h1><a class="btn sec sm" href="/admin" style="margin-left:auto">← Back to admin</a></div>
+<p class="mu" style="margin:0 0 14px">Read-only view of the site's data files. Passwords, session ids and keys are hidden, and so are DM text and browsing history, which people are told stay private.</p>
+<div class="dv"><div class="fl" id="fl"><span class="mu">Loading…</span></div>
+<div class="card"><div class="tb"><label class="mu" for="who">Account</label><select class="sel" id="who" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--inp);color:var(--tx);font:inherit"><option value="">Everyone</option></select>
+<button class="btn sec sm" id="ex" type="button">Expand all</button><button class="btn sec sm" id="co" type="button">Collapse all</button><button class="btn sec sm" id="rf" type="button">Refresh</button><button class="btn sec sm" id="cp" type="button">Copy JSON</button></div>
+<div class="mu" id="meta" style="font-size:13px;margin-bottom:8px"></div><div class="tree" id="tree"></div></div></div>
+<script>{{{script}}}</script>

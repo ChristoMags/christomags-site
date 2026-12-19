@@ -1,0 +1,13 @@
+{
+  "name": "locked-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node setup.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "undici": "^7.0.0"
+  }
+}

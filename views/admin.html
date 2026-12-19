@@ -1,0 +1,39 @@
+
+<h1>🛠 Admin</h1>
+<div class="card" style="margin-bottom:16px"><div class="status"><div><div class="big" id="stat">…</div><div class="mu" style="font-size:13px" id="stat2"></div></div>
+<a class="btn sec" href="/admin/health" style="margin-left:auto">📈 Health</a><a class="btn sec" href="/admin/log">📜 Admin log</a><a class="btn sec" href="/admin/data">📊 Data viewer</a><button class="btn sec" id="rl" type="button">🔄 Reload site</button><button class="btn bad" id="sd"></button></div></div>
+
+<div class="card" style="margin-bottom:16px;border-color:var(--ac)" id="pendCard" hidden><h2>Waiting for approval</h2><div id="pend"></div></div>
+<div class="card" style="margin-bottom:16px"><h2>Live now</h2><div id="live"></div></div>
+<div class="card" style="margin-bottom:16px"><h2>Accounts</h2><div style="overflow-x:auto"><table><thead><tr><th>Account</th><th>Doing now</th><th>YouTube today</th><th>Status</th><th></th></tr></thead><tbody id="acc"></tbody></table></div>
+<p class="mu" style="font-size:13px;margin:10px 0 0">Passwords are stored scrambled (hashed), so nobody — not even you — can read them. Use <b>Set new password</b> to change one.</p></div>
+
+<div class="card" style="margin-bottom:16px" id="guestsCard"><h2>Guests <span class="mu" style="font-size:13px;font-weight:400">(seen in the last 30 min)</span></h2><div id="guests"></div>
+<div class="row2"><button class="btn sec sm" id="gOut">Sign out all guests</button><label class="ck"><input type="checkbox" id="gOn"> Guests allowed</label><span class="mu" style="font-size:13px">What guests can do: tick boxes under Site settings.</span></div>
+<div id="gblocks"></div></div>
+
+<div class="card" style="margin-bottom:16px"><h2>Invite codes</h2><p class="mu" style="font-size:13px;margin:0 0 8px">A code lets a set number of people create an account, then stops working. Send them the link, or they can type the code in the invite box when signing up. A code skips the approval queue.</p>
+<div class="row2"><input class="inp" id="icLabel" placeholder="Who is it for? (optional)" maxlength="40" style="max-width:220px"><span class="mu">Works for</span><input class="sel sm-in" type="number" min="1" max="500" value="1" id="icUses" style="width:80px"><span class="mu">people</span><select class="sel" id="icDays"><option value="0">never expires</option><option value="1">expires in 1 day</option><option value="7">expires in 7 days</option><option value="30">expires in 30 days</option></select><button class="btn sm" id="icGo" type="button">Create code</button></div><div id="invs" style="margin-top:8px"></div></div>
+<div class="card" style="margin-bottom:16px"><h2>Suggestions</h2><div id="sugs"></div></div>
+<div class="card" style="margin-bottom:16px"><h2>Game requests</h2><div id="reqs"></div></div>
+<div class="pg" style="grid-template-columns:1fr;margin-bottom:16px;padding:0">
+<div class="card"><h2>Add account</h2><div class="row2"><input class="inp" id="nu" placeholder="username" maxlength="16" autocapitalize="none"></div><div class="row2"><input class="inp" id="np" placeholder="password (6+)" type="text"></div>
+<label class="ck"><input type="checkbox" id="nadmin"> Make admin</label><div class="row2"><button class="btn sm" id="mk">Create</button><span id="mkmsg" class="bad"></span></div></div>
+
+<div class="card"><h2>Site settings</h2>
+<label class="ck"><input type="checkbox" id="sGuests"> Allow guests</label><label class="ck"><input type="checkbox" id="sSignup"> Allow new sign-ups</label><label class="ck" title="New accounts must be approved by you before they can sign in. Accounts made with an invite code skip this."><input type="checkbox" id="sAppr"> Require approval for new accounts</label><label class="ck" title="Needs the Discord webhook below"><input type="checkbox" id="sAlerts"> Discord alerts (new accounts, new login locations, YouTube limit reached)</label>
+<div class="row2">Default notes per account <input class="sel sm-in" type="number" min="1" max="500" id="sNm"> characters per note <input class="sel sm-in" type="number" min="100" max="200000" id="sNc"></div>
+<div class="row2">Default YouTube videos/day: accounts <input class="sel sm-in" type="number" min="0" id="sYt" style="width:70px"> guests <input class="sel sm-in" type="number" min="0" id="sGyt" style="width:70px"></div>
+<h4 style="margin:12px 0 4px">New accounts can use</h4><div id="pNew"></div><h4 style="margin:12px 0 4px">Guests can use</h4><div id="pGuest"></div>
+<h4 style="margin:4px 0">Announcement banner</h4><div class="row2"><input class="inp" id="annT" maxlength="300" placeholder="Shown at the top of every page (empty = none)"><button class="btn sm" id="annGo">Post</button><button class="btn sec sm" id="annClr">Clear</button><span class="ok" id="annMsg"></span></div>
+<h4 style="margin:4px 0">Discord status (silent)</h4><div class="row2"><input class="inp" id="whUrl" placeholder="webhook URL" type="password" autocomplete="off"><button class="btn sm" id="whSave">Save</button><button class="btn sec sm" id="whTest">Send test</button><button class="btn sec sm" id="whSum">Send daily summary now</button><button class="btn sec sm" id="whOff">Remove</button><span class="ok" id="whMsg"></span></div>
+<p class="mu" style="font-size:12px;margin:0 0 8px" id="whInfo"></p>
+<h4 style="margin:4px 0">Klipy GIFs</h4><div class="row2"><input class="inp" id="kpKey" placeholder="Klipy API key" type="password" autocomplete="off"><button class="btn sm" id="kpSave">Save</button><button class="btn sec sm" id="kpOff">Remove</button><span class="ok" id="kpMsg"></span></div>
+<p class="mu" style="font-size:12px;margin:0 0 8px" id="kpInfo"></p>
+<h4 style="margin:4px 0">Invite password</h4><div class="row2"><input class="inp" id="invPw" placeholder="new invite password (6+)" type="text" autocomplete="off"><button class="btn sm" id="invGo">Change</button><span class="ok" id="invMsg"></span></div>
+<p class="mu" style="font-size:12px;margin:0 0 8px">Guests and new sign-ups need this. Existing accounts keep working.</p>
+<div class="row2" style="margin-bottom:8px"><span class="mu" id="homeInfo"></span><button class="btn sm" id="homeOn">Trust this network</button><button class="btn sm" id="homeOff">Stop trusting</button></div>
+<div class="row2"><button class="btn sm" id="saveS">Save settings</button><span class="ok" id="sMsg"></span></div></div></div>
+
+
+<div class="card"><h2>Live activity</h2><div class="row2"><select class="sel" id="fAcc"><option value="">All accounts</option></select><select class="sel" id="fKind"><option value="">All types</option></select><input class="inp" id="fQ" placeholder="Search" style="flex:1;min-width:140px" autocomplete="off"><a class="btn sec sm" id="fExp" href="/admin/api/export">⬇ Export CSV</a></div><div class="feed" id="feed"></div></div>

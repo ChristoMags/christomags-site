@@ -1,0 +1,38 @@
+HOW TO USE (super short)
+========================
+
+1. Double-click start.bat. Two windows open (the site + the Cloudflare tunnel).
+2. FIRST TIME ONLY: look at the "Proxy server" window. It prints your admin
+   username and password in a box. Write the password down.
+3. Go to https://christomags.com  ->  sign in as admin  ->  click "Admin" in the top bar.
+4. In Admin > Manage > "Set new password" pick your own admin password.
+
+WHO CAN SIGN IN
+- Accounts: username + password (no email). Friends can create their own on the login
+  page using the "invite password" (the password you chose in `npm run setup`).
+  You can also create accounts yourself in Admin > "Add account".
+- Guests: type only the invite password. Guests get limited access.
+
+ADMIN PANEL (top bar > Admin)
+- See who is online and what they are doing.
+- Manage: choose what each account can use (browsing, YouTube, games, chat, DMs),
+  YouTube daily limit / unlimited, block for 15 min / 1 hour / 1 day / until you unblock,
+  set a new password, sign out, delete.
+- Passwords are scrambled and can NOT be read (not even by you). Reset them instead.
+- "Shut down site": everyone except you is sent to google.com.
+  Restarting the server (start.bat) brings the site back.
+
+THE JSON FILE
+- accounts.json (next to server.js) holds every account. You can edit it with Notepad;
+  the server notices by itself. To change a password or add someone by hand, put
+      "setPassword": "newpassword"
+  on that account and save. The server turns it into a scrambled hash and deletes the line.
+
+ADD GAMES
+- Put a .html file in the "games" folder. It shows up automatically.
+
+CLOUDFLARE (spam protection)
+- Keep the tunnel as the ONLY way in (don't open router ports): your home IP stays hidden.
+- In the Cloudflare dashboard (christomags.com): Security > Bots > turn on "Bot Fight Mode".
+  If someone is attacking: Security > Settings > "Under Attack Mode".
+- The server also limits logins, sign-ups and request rates by itself.
