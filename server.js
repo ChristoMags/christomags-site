@@ -17,7 +17,7 @@ import { meHandle, hooks as meHooks } from './lib/me.js';
 import { PING_JS } from './lib/ping.js';
 import * as ud from './lib/userdata.js';
 import * as extras from './lib/extras.js';
-import { playlistSection, playlistPage, watchExtras } from './lib/playlists.js';
+import { playlistSection, playlistPage, watchExtras, favStar } from './lib/playlists.js';
 import { createStatus, validWebhook } from './lib/discord.js';
 import { saveHandle, fileHandle, FILE_GAMES, fileSavesBar, fileSavesScript, syncScript, GAME_SAVES, IDB_GAMES, renameSaves } from './lib/saves.js';
 import { idbSyncScript } from './lib/idbsync.js';
@@ -235,9 +235,12 @@ async function ytHandle(req, res, url, id, ip) {
     if (p === '/yt') {
       const fv = id.guest ? [] : ud.get(id.name).favVideos;
       const wh = id.guest ? [] : ud.get(id.name).watch;
+      const star = favStar(id.name, id.guest);
+      const thumb = (v, title) => `<span class="fw"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + v + '/mqdefault.jpg')}">${star(v, title)}</span>`;
       const fmtT = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
-      const recent = wh.length ? `<div style="display:flex;align-items:center;margin:0 0 12px"><h2 style="margin:0">🕑 Recently watched</h2><button class="btn sec sm" id="cw" type="button" style="margin-left:auto">Clear history</button></div><div class="g">${wh.slice(0, 12).map((e) => { const part = e.pos >= 3 && e.dur && e.pos < e.dur - 15; return `<a href="/yt/watch?v=${e.id}"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + e.id + '/mqdefault.jpg')}"><div>${esc(e.title)}</div>${part ? `<small>▶ Resume at ${fmtT(e.pos)}</small><div style="height:3px;background:#2c3550;border-radius:2px;margin-top:4px"><div style="height:3px;width:${Math.min(100, Math.round(e.pos / e.dur * 100))}%;background:var(--ac);border-radius:2px"></div></div>` : ''}</a>`; }).join('')}</div><script>document.getElementById('cw').onclick=function(){siteConfirm('Clear your watch history?',{ok:'Clear'}).then(function(y){if(y)fetch('/api/me/clearwatch',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(){location.reload()})})}</script><div style="height:22px"></div>` : '';
-      return page((id.guest ? '' : playlistSection(id.name, enc)) + recent + (fv.length ? `<h2 style="margin:0 0 12px">⭐ Your favorite videos</h2><div class="g">${fv.map((e) => `<a href="/yt/watch?v=${e.id}"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + e.id + '/mqdefault.jpg')}"><div>${esc(e.title)}</div></a>`).join('')}</div>` : (id.guest ? '' : '<p class="mu">Open a video and press ⭐ to keep it here.</p>')));
+      const recent = '<div id="recent">' + (wh.length ? `<div style="display:flex;align-items:center;margin:0 0 12px"><h2 style="margin:0">🕑 Recently watched</h2><button class="btn sec sm" id="cw" type="button" style="margin-left:auto">Clear history</button></div><div class="g">${wh.slice(0, 12).map((e) => { const part = e.pos >= 3 && e.dur && e.pos < e.dur - 15; return `<a href="/yt/watch?v=${e.id}">${thumb(e.id, e.title)}<div>${esc(e.title)}</div>${part ? `<small>▶ Resume at ${fmtT(e.pos)}</small><div style="height:3px;background:#2c3550;border-radius:2px;margin-top:4px"><div style="height:3px;width:${Math.min(100, Math.round(e.pos / e.dur * 100))}%;background:var(--ac);border-radius:2px"></div></div>` : ''}</a>`; }).join('')}</div><script>document.getElementById('cw').onclick=function(){siteConfirm('Clear your watch history?',{ok:'Clear'}).then(function(y){if(y)fetch('/api/me/clearwatch',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(){softRefresh(['#recent'])})})}</script><div style="height:22px"></div>` : '') + '</div>';
+      const favList = fv.length ? `<h2 style="margin:0 0 12px">⭐ Your favorite videos</h2><div class="g">${fv.map((e) => `<a href="/yt/watch?v=${e.id}">${thumb(e.id, e.title)}<div>${esc(e.title)}</div></a>`).join('')}</div>` : (id.guest ? '' : '<p class="mu">Press ☆ on a video to keep it here.</p>');
+      return page((id.guest ? '' : playlistSection(id.name, enc)) + recent + '<div id="favv">' + favList + '</div>');
     }
     if (p === '/yt/search') {
       const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
@@ -246,8 +249,9 @@ async function ytHandle(req, res, url, id, ip) {
       if (!q) return redirect(res, '/yt');
       data.logAct(id.name, 'youtube-search', q, ip);
       const out = JSON.parse(await ytRun(['--flat-playlist', '-J', '--no-warnings', 'ytsearch16:' + q]));
+      const star = favStar(id.name, id.guest);
       const items = (out.entries || []).filter((e) => e && /^[\w-]{11}$/.test(e.id)).map((e) =>
-        `<a href="/yt/watch?v=${e.id}"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + e.id + '/mqdefault.jpg')}"><div>${esc(e.title)}</div><small>${esc(e.channel || e.uploader || '')}</small></a>`).join('');
+        `<a href="/yt/watch?v=${e.id}"><span class="fw"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + e.id + '/mqdefault.jpg')}">${star(e.id, e.title)}</span><div>${esc(e.title)}</div><small>${esc(e.channel || e.uploader || '')}</small></a>`).join('');
       return page(items ? `<div class="g">${items}</div>` : '<p class="mu">No results.</p>');
     }
     if (p === '/yt/playlist') {
@@ -549,7 +553,7 @@ http.createServer(async (req, res) => {
     if (!id) return redirect(res, '/login');
     { const pr = data.presence.get(id.name), dt = Date.now() - (pr?.seen || 0); if (!id.guest && dt > 0 && dt < 90e3) ud.bumpStat(id.name, 'ms', Math.min(dt, 60e3)); }
     data.touch(id, ip);
-    if (req.method === 'GET' && PAGE_LABELS[url.pathname]) data.logAct(id.name, 'page', PAGE_LABELS[url.pathname], ip);
+    if (req.method === 'GET' && req.headers['sec-fetch-dest'] !== 'empty' && PAGE_LABELS[url.pathname]) data.logAct(id.name, 'page', PAGE_LABELS[url.pathname], ip);
 
     if (url.pathname === '/logout') { jars.delete(ss.id); sessions.delete(ss.id); return redirect(res, '/login', { 'set-cookie': ['sess=; Max-Age=0; Path=/', 'nohome=1; HttpOnly; SameSite=Strict; Path=/'] }); }
     const whole = data.access(id, 'all');

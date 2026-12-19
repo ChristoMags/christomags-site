@@ -47,3 +47,33 @@ h1{font-size:26px;margin:0 0 6px}h2{font-size:16px;margin:0 0 12px;color:var(--m
 .m.new{animation:slideInR .25s ease both}.rx button{animation:popIn .18s ease both}
 #__ping>div{animation:slideInR .3s ease both}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+/* form controls follow the theme */
+:root{color-scheme:dark;accent-color:var(--ac)}
+input[type=checkbox],input[type=radio]{appearance:none;-webkit-appearance:none;width:18px;height:18px;flex:none;margin:0;display:inline-grid;place-content:center;vertical-align:-4px;background:var(--inp);border:1px solid var(--line);border-radius:6px;cursor:pointer;transition:background .15s,border-color .15s,box-shadow .15s}
+input[type=radio]{border-radius:50%}
+input[type=checkbox]::before{content:'';width:5px;height:9px;margin-top:-2px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg) scale(0);transition:transform .12s}
+input[type=radio]::before{content:'';width:8px;height:8px;border-radius:50%;background:#fff;transform:scale(0);transition:transform .12s}
+input[type=checkbox]:checked,input[type=radio]:checked{background:linear-gradient(135deg,var(--ac),var(--ac3));border-color:var(--ac)}
+input[type=checkbox]:checked::before{transform:rotate(45deg) scale(1)}input[type=radio]:checked::before{transform:scale(1)}
+input[type=checkbox]:hover,input[type=radio]:hover{border-color:var(--ac)}
+input[type=checkbox]:focus-visible,input[type=radio]:focus-visible,select:focus-visible{outline:0;box-shadow:0 0 0 3px rgba(var(--acg),.35)}
+input:disabled,select:disabled{opacity:.5;cursor:default}
+select,input[type=number]{background-color:var(--inp);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit}
+select{cursor:pointer}select:hover,input[type=number]:hover{border-color:var(--ac)}input[type=number]:focus{outline:0;border-color:var(--ac)}
+option{background:var(--p2);color:var(--tx)}
+/* the opened dropdown list can only be styled by newer browsers (Chrome 135+); others keep their own list */
+@supports (appearance:base-select){
+select,::picker(select){appearance:base-select}
+select{display:inline-flex;align-items:center;justify-content:space-between;gap:10px;min-height:0;line-height:1.45}
+select::picker-icon{color:var(--mu);font-size:10px;transition:rotate .15s}select:open::picker-icon{rotate:180deg}
+::picker(select){background:var(--p2);color:var(--tx);border:1px solid var(--line);border-radius:12px;padding:5px;margin-block:4px;box-shadow:0 14px 40px #0008;max-height:320px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+option{display:flex;align-items:center;gap:8px;padding:7px 11px;border-radius:8px;background:transparent;cursor:pointer;min-height:0}
+option:hover,option:focus-visible{background:rgba(var(--acg),.18);outline:0}
+option:checked{background:rgba(var(--acg),.28);font-weight:600}
+option::checkmark{display:none}
+}
+ul li::marker{color:var(--ac)}
+/* favorite star on top of a thumbnail or GIF */
+.fw{display:block;position:relative}
+.yfav{position:absolute;top:6px;right:6px;width:30px;height:30px;padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.68);color:#fff;font-size:16px;line-height:30px;cursor:pointer;z-index:1}
+.yfav:hover{background:rgba(0,0,0,.9);box-shadow:0 0 0 1px var(--ac)}.yfav.on{color:#ffd43b}

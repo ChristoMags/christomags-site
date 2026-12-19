@@ -1,2 +1,2 @@
-(function(){var m={{{modeJs}}},a={{{accentJs}}};function save(){fetch('/api/me/theme',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({mode:m,accent:a})}).then(function(){location.reload()})}
-document.querySelectorAll('#tm button').forEach(function(b){b.onclick=function(){m=b.dataset.m;save()}});document.querySelectorAll('#ac button').forEach(function(b){b.onclick=function(){a=b.dataset.a;save()}})})()
+(function(){var m={{{modeJs}}},a={{{accentJs}}};function save(){fetch('/api/me/theme',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({mode:m,accent:a})}).then(function(){softRefresh(['style#theme','#tm','#ac'])})}
+document.addEventListener('click',function(e){var x=e.target.closest('#tm button'),y=e.target.closest('#ac button');if(x){m=x.dataset.m;save()}else if(y){a=y.dataset.a;save()}})})()
