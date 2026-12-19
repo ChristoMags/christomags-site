@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process';
 import { Agent, ProxyAgent, request } from 'undici';
 import { send, redirect, json, readBody, esc, clean } from './lib/util.js';
 import * as data from './lib/data.js';
-import { setBannerSource, setThemeSource, announcement, ICON_LINKS, loginPage, homePage, ytShell, gamesList, blockedPage, GAME_WRAP_CSS, page as uiPage } from './lib/ui.js';
+import { setBannerSource, setThemeSource, announcement, ICON_LINKS, loginPage, homePage, ytShell, gamesList, blockedPage, GAME_WRAP_CSS, page as uiPage, privacyPage } from './lib/ui.js';
 import { chatHandle, gif as chatGif, sseCount, dropAll as chatDropAll, dropUser as chatDropUser, renameUser as chatRename } from './lib/chat.js';
 import { adminHandle, state as adminState } from './lib/admin.js';
 import { meHandle, hooks as meHooks } from './lib/me.js';
@@ -534,6 +534,7 @@ http.createServer(async (req, res) => {
     if (url.pathname === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n', 'text/plain');
     if (adminState.shutdown && !(id && id.admin)) return redirect(res, 'https://www.google.com/');
 
+    if (url.pathname === '/privacy') return send(res, 200, privacyPage());
     if (url.pathname === '/join') { // invite link: opens the sign-up form with the code filled in
       if (id) return redirect(res, '/');
       const c = String(url.searchParams.get('c') || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 12);
