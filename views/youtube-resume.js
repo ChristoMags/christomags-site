@@ -1,4 +1,4 @@
 (function(){var v=document.getElementById('vp'),id={{{videoIdJs}}},st={{{startAt}}},sv=0;
 if(st)v.addEventListener('loadedmetadata',function(){if(v.duration&&st<v.duration-15){v.currentTime=st;var n=document.getElementById('rs');if(n){n.hidden=false;n.querySelector('a').onclick=function(e){e.preventDefault();v.currentTime=0;n.hidden=true}}}},{once:true});
-function save(){if(!v.duration||v.currentTime<2)return;var t=v.currentTime>v.duration-15?0:v.currentTime;fetch('/api/me/watchpos',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({v:id,t:t,d:v.duration}),keepalive:true}).catch(function(){})}
+function save(){if(!v.duration||v.currentTime<2)return;var t=v.currentTime>v.duration-15?0:v.currentTime;fetch({{{saveUrl}}},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({v:id,t:t,d:v.duration}),keepalive:true}).catch(function(){})}
 setInterval(function(){if(!v.paused)save()},5000);document.addEventListener('visibilitychange',function(){if(document.hidden)save()});v.addEventListener('pause',save);v.addEventListener('ended',save);window.addEventListener('pagehide',save)})()

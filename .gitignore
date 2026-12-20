@@ -10,3 +10,4 @@ avatars/
 # downloaded packages and game files (large, not ours)
 node_modules/
 games/
+movies/

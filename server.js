@@ -24,6 +24,7 @@ import { idbSyncScript } from './lib/idbsync.js';
 import { DIALOG_JS } from './lib/dialog.js';
 import { noteError } from './lib/health.js';
 import * as backup from './lib/backup.js';
+import * as movies from './lib/movies.js';
 
 // ---------- config ----------
 let cfg;
@@ -232,6 +233,7 @@ async function ytHandle(req, res, url, id, ip) {
   const p = url.pathname;
   const page = (b, code = 200) => send(res, code, ytShell({ ...id, ytMeter: ytMeter(id) }, b));
   try {
+    if (p === '/yt/movies' || p.startsWith('/yt/movies/')) return await movies.moviesHandle(req, res, url, id);
     if (p === '/yt') {
       const fv = id.guest ? [] : ud.get(id.name).favVideos;
       const wh = id.guest ? [] : ud.get(id.name).watch;
@@ -283,6 +285,7 @@ async function ytHandle(req, res, url, id, ip) {
       const start = prev && prev.pos >= 3 && prev.dur && prev.pos < prev.dur - 15 ? prev.pos : 0;
       const resume = id.guest ? '' : '<script>' + view('youtube-resume.js', {
   videoIdJs: JSON.stringify(vid),
+  saveUrl: "'/api/me/watchpos'",
   startAt: start
 }) + '</script>';
       const px = id.guest ? { button: '', after: '' } : watchExtras(id.name, vid, c.title, url.searchParams.get('l') || '');
@@ -459,6 +462,7 @@ const alertSent = new Map();
 function alertDiscord(title, text) { if (data.settings().alerts === false) return; try { status.notice(title, text); } catch {} }
 function alertOnce(key, title, text) { const day = new Date().toDateString(); if (alertSent.get(key) === day) return; alertSent.set(key, day); alertDiscord(title, text); }
 meHooks.suggested = (s) => alertDiscord('💡 New suggestion', `${s.display} sent a suggestion (Admin → Suggestions).`);
+meHooks.movieRequested = (r) => alertDiscord('🎬 Movie request', `${r.display} asked for "${r.title}"`);
 meHooks.gameRequested = (r) => alertDiscord('🎮 Game request', `${r.display} asked for "${r.title}"`);
 adminState.sessionsOf = (name) => [...sessions.entries()].filter(([, s]) => !s.guest && s.user === name).map(([sid, s]) => ({ sid, dev: s.dev || '', ip: s.ip || '', at: s.at || 0, seen: s.seen || 0 })).sort((a, b) => b.seen - a.seen);
 adminState.deviceOf = (name) => adminState.sessionsOf(name)[0]?.dev || '';
@@ -505,7 +509,7 @@ chatGif.key = () => cfg.klipyKey || '';
 adminState.testWebhook = () => status.test();
 adminState.webhookSet = () => validWebhook(cfg.discordWebhook);
 let stopping = false;
-const bye = async (code = 0) => { if (stopping) return; stopping = true; try { data.flushAll(); ud.flush(); extras.flush(); flushSessions(); } catch {} try { await status.stop(); } catch {} process.exit(code); };
+const bye = async (code = 0) => { if (stopping) return; stopping = true; movies.stop(); try { data.flushAll(); ud.flush(); extras.flush(); flushSessions(); } catch {} try { await status.stop(); } catch {} process.exit(code); };
 process.on('SIGINT', () => bye()); process.on('SIGTERM', () => bye());
 // "Reload site" in the admin panel: exit with code 75, which run-server.bat treats as "start again"
 const startedAt = Date.now();
@@ -525,6 +529,8 @@ meHooks.renamed = (a, b, disp) => { if (a !== b) adminState.renameSessions(a, b)
 adminState.reload = () => { console.log('Reload requested from the admin panel'); bye(75); };
 adminState.stale = () => { try { for (const d of ['.', 'lib', 'public', 'views']) for (const f of fs.readdirSync(new URL('./' + d + '/', import.meta.url))) if ((d === 'views' || f.endsWith('.js')) && fs.statSync(new URL('./' + d + '/' + f, import.meta.url)).mtimeMs > startedAt + 1000) return true; } catch {} return false; };
 
+movies.start(cfg);
+
 http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
@@ -533,7 +539,7 @@ http.createServer(async (req, res) => {
     let id = null;
     if (ss) { id = data.identityOf(ss.sess); if (!id) sessions.delete(ss.id); else ss.sess.seen = Date.now(); }
     if (!rate(ip, !!id)) return send(res, 429, 'Too many requests. Slow down.', 'text/plain');
-    const ICONS = { '/favicon.ico': ['favicon.ico', 'image/x-icon'], '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'], '/icon-192.png': ['icon-192.png', 'image/png'], '/icon-64.png': ['icon-64.png', 'image/png'] };
+    const ICONS = { '/maxwell.gif': ['maxwell.gif', 'image/gif'], '/favicon.ico': ['favicon.ico', 'image/x-icon'], '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'], '/icon-192.png': ['icon-192.png', 'image/png'], '/icon-64.png': ['icon-64.png', 'image/png'] };
     if (ICONS[url.pathname]) { try { return send(res, 200, fs.readFileSync(new URL('./public/' + ICONS[url.pathname][0], import.meta.url)), ICONS[url.pathname][1], { 'cache-control': 'public, max-age=86400' }); } catch { return send(res, 404, 'Not found', 'text/plain'); } }
     if (url.pathname === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n', 'text/plain');
     if (adminState.shutdown && !(id && id.admin)) return redirect(res, 'https://www.google.com/');
