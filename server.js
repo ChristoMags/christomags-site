@@ -9,8 +9,9 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { Agent, ProxyAgent, request } from 'undici';
 import { send, redirect, json, readBody, esc, clean } from './lib/util.js';
+import * as telemetry from './lib/telemetry.js';
 import * as data from './lib/data.js';
-import { setBannerSource, setThemeSource, announcement, ICON_LINKS, loginPage, homePage, ytShell, gamesList, blockedPage, GAME_WRAP_CSS, page as uiPage, privacyPage } from './lib/ui.js';
+import { setBannerSource, setThemeSource, announcement, ICON_LINKS, loginPage, homePage, ytShell, gamesList, blockedPage, GAME_WRAP_CSS, accentOf, page as uiPage, privacyPage } from './lib/ui.js';
 import { chatHandle, gif as chatGif, sseCount, dropAll as chatDropAll, dropUser as chatDropUser, renameUser as chatRename } from './lib/chat.js';
 import { adminHandle, state as adminState } from './lib/admin.js';
 import { meHandle, hooks as meHooks } from './lib/me.js';
@@ -89,6 +90,7 @@ const userFails = new Map(); // username -> {n, until}  (stops one account being
 const userLocked = (u) => (userFails.get(u)?.until || 0) > Date.now();
 function noteUserFail(u) { const f = userFails.get(u) || { n: 0, until: 0 }; f.n++; if (f.n >= 10) { f.until = Date.now() + 15 * 60e3; f.n = 0; } userFails.set(u, f); }
 const signups = new Map(); // ip -> [timestamps]
+const homeTries = new Map(); // ip|browser -> timestamps of recent home-network auto sign-ins
 const hits = new Map(); // ip -> {w, a, u}   request-rate limit; signed-in and signed-out traffic are counted separately
 function rate(ip, authed) {
   const now = Date.now(); let h = hits.get(ip);
@@ -240,21 +242,46 @@ async function ytHandle(req, res, url, id, ip) {
       const star = favStar(id.name, id.guest);
       const thumb = (v, title) => `<span class="fw"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + v + '/mqdefault.jpg')}">${star(v, title)}</span>`;
       const fmtT = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
-      const recent = '<div id="recent">' + (wh.length ? `<div style="display:flex;align-items:center;margin:0 0 12px"><h2 style="margin:0">🕑 Recently watched</h2><button class="btn sec sm" id="cw" type="button" style="margin-left:auto">Clear history</button></div><div class="g">${wh.slice(0, 12).map((e) => { const part = e.pos >= 3 && e.dur && e.pos < e.dur - 15; return `<a href="/yt/watch?v=${e.id}">${thumb(e.id, e.title)}<div>${esc(e.title)}</div>${part ? `<small>▶ Resume at ${fmtT(e.pos)}</small><div style="height:3px;background:#2c3550;border-radius:2px;margin-top:4px"><div style="height:3px;width:${Math.min(100, Math.round(e.pos / e.dur * 100))}%;background:var(--ac);border-radius:2px"></div></div>` : ''}</a>`; }).join('')}</div><script>document.getElementById('cw').onclick=function(){siteConfirm('Clear your watch history?',{ok:'Clear'}).then(function(y){if(y)fetch('/api/me/clearwatch',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(){softRefresh(['#recent'])})})}</script><div style="height:22px"></div>` : '') + '</div>';
-      const favList = fv.length ? `<h2 style="margin:0 0 12px">⭐ Your favorite videos</h2><div class="g">${fv.map((e) => `<a href="/yt/watch?v=${e.id}">${thumb(e.id, e.title)}<div>${esc(e.title)}</div></a>`).join('')}</div>` : (id.guest ? '' : '<p class="mu">Press ☆ on a video to keep it here.</p>');
+      const recent = '<div id="recent">' + (wh.length ? `<div style="display:flex;align-items:center;margin:0 0 12px"><h2 style="margin:0"><i class="ph ph-clock"></i> Recently watched</h2><button class="btn sec sm" id="cw" type="button" style="margin-left:auto">Clear history</button></div><div class="g">${wh.slice(0, 12).map((e) => { const part = e.pos >= 3 && e.dur && e.pos < e.dur - 15; return `<a href="/yt/watch?v=${e.id}">${thumb(e.id, e.title)}<div>${esc(e.title)}</div>${part ? `<small><i class="ph ph-play"></i> Resume at ${fmtT(e.pos)}</small><div style="height:3px;background:#2c3550;border-radius:2px;margin-top:4px"><div style="height:3px;width:${Math.min(100, Math.round(e.pos / e.dur * 100))}%;background:var(--ac);border-radius:2px"></div></div>` : ''}</a>`; }).join('')}</div><script>document.getElementById('cw').onclick=function(){siteConfirm('Clear your watch history?',{ok:'Clear'}).then(function(y){if(y)fetch('/api/me/clearwatch',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(){softRefresh(['#recent'])})})}</script><div style="height:22px"></div>` : '') + '</div>';
+      const favList = fv.length ? `<h2 style="margin:0 0 12px"><i class="ph ph-star"></i> Your favorite videos</h2><div class="g">${fv.map((e) => `<a href="/yt/watch?v=${e.id}">${thumb(e.id, e.title)}<div>${esc(e.title)}</div></a>`).join('')}</div>` : (id.guest ? '' : '<p class="mu">Press ☆ on a video to keep it here.</p>');
       return page((id.guest ? '' : playlistSection(id.name, enc)) + recent + '<div id="favv">' + favList + '</div>');
     }
     if (p === '/yt/search') {
       const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
+      const cm = /youtube\.com\/channel\/(UC[\w-]{22})/.exec(q);
+      if (cm) return redirect(res, '/yt/channel?c=' + cm[1]);
       const vid = ytId(q);
       if (vid) return redirect(res, '/yt/watch?v=' + vid);
       if (!q) return redirect(res, '/yt');
-      data.logAct(id.name, 'youtube-search', q, ip);
+      const chan = url.searchParams.get('type') === 'channel';
+      data.logAct(id.name, chan ? 'youtube-channel-search' : 'youtube-search', q, ip);
+      const qq = encodeURIComponent(q);
+      const tabs = `<div style="display:flex;gap:8px;margin:0 0 16px"><a class="btn ${chan ? 'sec ' : ''}sm" href="/yt/search?q=${qq}">Videos</a><a class="btn ${chan ? '' : 'sec '}sm" href="/yt/search?q=${qq}&type=channel">Creators</a></div>`;
+      if (chan) {
+        const out = JSON.parse(await ytRun(['--flat-playlist', '-J', '--no-warnings', '--playlist-end', '12', 'https://www.youtube.com/results?search_query=' + qq + '&sp=EgIQAg%253D%253D']));
+        const fmtN = (n) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'K' : String(n);
+        const rows = (out.entries || []).filter((e) => e && /^UC[\w-]{22}$/.test(e.channel_id || e.id)).map((e) => {
+          const th = (e.thumbnails || []).map((t) => t.url).filter(Boolean).pop();
+          const img = th ? `<img loading="lazy" src="${enc(th.startsWith('//') ? 'https:' + th : th)}" style="width:72px;height:72px;border-radius:50%;object-fit:cover;flex:none">` : '<span style="width:72px;height:72px;border-radius:50%;background:#2c3550;flex:none"></span>';
+          return `<a href="/yt/channel?c=${e.channel_id || e.id}" style="display:flex;align-items:center;gap:16px;padding:10px 12px;border-radius:12px">${img}<div><div>${esc(e.channel || e.title || '')}</div>${e.channel_follower_count ? `<small>${fmtN(e.channel_follower_count)} subscribers</small>` : ''}</div></a>`;
+        }).join('');
+        return page(tabs + (rows || '<p class="mu">No creators found.</p>'));
+      }
       const out = JSON.parse(await ytRun(['--flat-playlist', '-J', '--no-warnings', 'ytsearch16:' + q]));
       const star = favStar(id.name, id.guest);
       const items = (out.entries || []).filter((e) => e && /^[\w-]{11}$/.test(e.id)).map((e) =>
         `<a href="/yt/watch?v=${e.id}"><span class="fw"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + e.id + '/mqdefault.jpg')}">${star(e.id, e.title)}</span><div>${esc(e.title)}</div><small>${esc(e.channel || e.uploader || '')}</small></a>`).join('');
-      return page(items ? `<div class="g">${items}</div>` : '<p class="mu">No results.</p>');
+      return page(tabs + (items ? `<div class="g">${items}</div>` : '<p class="mu">No results.</p>'));
+    }
+    if (p === '/yt/channel') {
+      const cid = url.searchParams.get('c') || '';
+      if (!/^UC[\w-]{22}$/.test(cid)) return page('<p>Bad channel id.</p>', 400);
+      const out = JSON.parse(await ytRun(['--flat-playlist', '-J', '--no-warnings', '--playlist-end', '36', 'https://www.youtube.com/channel/' + cid + '/videos']));
+      data.logAct(id.name, 'youtube-channel', out.channel || out.title || cid, ip);
+      const star = favStar(id.name, id.guest);
+      const items = (out.entries || []).filter((e) => e && /^[\w-]{11}$/.test(e.id)).map((e) =>
+        `<a href="/yt/watch?v=${e.id}"><span class="fw"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + e.id + '/mqdefault.jpg')}">${star(e.id, e.title)}</span><div>${esc(e.title)}</div></a>`).join('');
+      return page(`<h2 style="margin:0 0 14px">${esc(out.channel || out.uploader || (out.title || '').replace(/ - Videos$/, '') || 'Channel')}</h2>` + (items ? `<div class="g">${items}</div>` : '<p class="mu">No videos found.</p>'));
     }
     if (p === '/yt/playlist') {
       if (id.guest) return redirect(res, '/yt');
@@ -275,7 +302,7 @@ async function ytHandle(req, res, url, id, ip) {
       if (fresh && !id.guest) { ud.bumpStat(id.name, 'yt'); if (!id.ytUnlimited && data.ytStatus(id).left === 0) alertOnce('yt:' + id.name, '📺 YouTube limit reached', `${id.display || id.name} used all ${data.ytStatus(id).limit} videos for today.`); }
       const isFav = !id.guest && ud.get(id.name).favVideos.some((v) => v.id === vid);
       const star = id.guest ? '' : view('youtube-favorite.html', {
-  label: isFav ? '⭐ Favorited' : '☆ Favorite',
+  label: isFav ? '<i class="ph ph-star"></i> Favorited' : '☆ Favorite',
   isFavorite: isFav,
   videoIdJs: JSON.stringify(vid),
   titleJs: JSON.stringify(c.title).replace(/</g, '\\u003c')
@@ -359,11 +386,11 @@ function gamesHandle(req, res, url, id, ip) {
       return send(res, 200, view('game-player.html', {
   title: g.title,
   iconLinks: ICON_LINKS,
-  gameCss: GAME_WRAP_CSS,
+  gameCss: GAME_WRAP_CSS + ':root{--ac:' + accentOf(id) + '}',
   dialogScript: DIALOG_JS,
   title2: g.title,
   saveFilesButton: FILE_GAMES.has(g.id) ? fileSavesBar : '',
-  saveStatus: GAME_SAVES[g.id] ? '<span id="svm" style="color:#8b93a8;font-size:13px"></span><button id="sv" type="button" title="Upload your progress to your account now">💾 Save</button>' : '',
+  saveStatus: GAME_SAVES[g.id] ? '<span id="svm" style="color:#8b93a8;font-size:13px"></span><button id="sv" type="button" title="Upload your progress to your account now"><i class="ph ph-floppy-disk"></i> Save</button>' : '',
   frameAttr: IDB_GAMES.has(g.id) ? 'data-src' : 'src',
   gameUrl: g.link ? esc(enc(g.link)) : '/games/raw/' + encodeURIComponent(g.id) + (g.folder ? '/' : ''),
   pingScript: PING_JS,
@@ -446,9 +473,11 @@ async function handleLogin(req, res, ip, joinCode = '') {
     alertDiscord('🆕 New account', `${r.user.display || r.user.name} signed up${code ? ' with an invite code' : ''}`); data.logAct(r.user.name, 'login', 'created account', ip); ud.recordLogin(r.user.name, ip, req.headers['user-agent'], 'new account');
     return done({ user: r.user.name });
   }
-  const uname = String(f.get('username') || '').toLowerCase().slice(0, 40);
+  const uname = String(f.get('username') || '').trim().toLowerCase().slice(0, 40);
   if (userLocked(uname)) return show(429, 'Too many tries for that account. Wait 15 minutes.', 'in');
-  const u = await data.verify(uname, f.get('password'));
+  // forgive stray spaces around the password, but try it as typed first: a password may really start or end with one
+  const pw = f.get('password') || '';
+  const u = await data.verify(uname, pw) || (pw.trim() !== pw ? await data.verify(uname, pw.trim()) : null);
   if (!u) { noteFail(ip); noteUserFail(uname); return show(401, 'Wrong username or password.', 'in'); }
   userFails.delete(uname);
   if (u.pending) return show(403, 'Your account is still waiting for the owner to approve it.', 'in');
@@ -509,7 +538,7 @@ chatGif.key = () => cfg.klipyKey || '';
 adminState.testWebhook = () => status.test();
 adminState.webhookSet = () => validWebhook(cfg.discordWebhook);
 let stopping = false;
-const bye = async (code = 0) => { if (stopping) return; stopping = true; movies.stop(); try { data.flushAll(); ud.flush(); extras.flush(); flushSessions(); } catch {} try { await status.stop(); } catch {} process.exit(code); };
+const bye = async (code = 0) => { if (stopping) return; stopping = true; movies.stop(); try { data.flushAll(); ud.flush(); extras.flush(); flushSessions(); telemetry.stop(); } catch {} try { await status.stop(); } catch {} process.exit(code); };
 process.on('SIGINT', () => bye()); process.on('SIGTERM', () => bye());
 // "Reload site" in the admin panel: exit with code 75, which run-server.bat treats as "start again"
 const startedAt = Date.now();
@@ -538,7 +567,14 @@ http.createServer(async (req, res) => {
     const ss = getSession(req);
     let id = null;
     if (ss) { id = data.identityOf(ss.sess); if (!id) sessions.delete(ss.id); else ss.sess.seen = Date.now(); }
+    telemetry.hit(req, res, ip, !!id);
     if (!rate(ip, !!id)) return send(res, 429, 'Too many requests. Slow down.', 'text/plain');
+    if (url.pathname === '/__ctl/stop' && req.method === 'POST') { // used by the desktop control app: local only (never through the tunnel) and needs a key derived from config.json
+      const local = /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '') && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'];
+      const key = crypto.createHash('sha256').update(String(cfg.sessionSecret) + ':ctl').digest('hex');
+      if (!local || url.searchParams.get('k') !== key) return send(res, 404, 'Not found', 'text/plain');
+      send(res, 200, 'stopping', 'text/plain'); setTimeout(() => bye(76), 100); return;
+    }
     const ICONS = { '/maxwell.gif': ['maxwell.gif', 'image/gif'], '/favicon.ico': ['favicon.ico', 'image/x-icon'], '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'], '/icon-192.png': ['icon-192.png', 'image/png'], '/icon-64.png': ['icon-64.png', 'image/png'] };
     if (ICONS[url.pathname]) { try { return send(res, 200, fs.readFileSync(new URL('./public/' + ICONS[url.pathname][0], import.meta.url)), ICONS[url.pathname][1], { 'cache-control': 'public, max-age=86400' }); } catch { return send(res, 404, 'Not found', 'text/plain'); } }
     if (url.pathname === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n', 'text/plain');
@@ -552,7 +588,10 @@ http.createServer(async (req, res) => {
     }
     if (url.pathname === '/login') { if (id && req.method !== 'POST') return redirect(res, '/'); return await handleLogin(req, res, ip); }
     if (!id && req.method === 'GET' && !/(?:^|;\s*)(nohome|hl)=1/.test(req.headers.cookie || '')) { // trusted home network: sign in automatically
-      const home = data.homeAccountFor(ip);
+      // loop guard: if a browser keeps the cookie from this redirect, it never comes back here; if it drops it (cookies blocked, in-app browsers), stop after 2 tries and show the sign-in page instead of redirecting forever
+      const hk = ip + '|' + (req.headers['user-agent'] || ''), ht = (homeTries.get(hk) || []).filter((t) => Date.now() - t < 30e3);
+      const home = ht.length >= 2 ? null : data.homeAccountFor(ip);
+      if (home) { ht.push(Date.now()); homeTries.set(hk, ht); if (homeTries.size > 500) homeTries.clear(); }
       if (home) ud.recordLogin(home, ip, req.headers['user-agent'], 'home network');
       if (home) return redirect(res, req.url, { 'set-cookie': [`sess=${makeToken({ user: home, ip, dev: ud.device(req.headers['user-agent']), at: Date.now() })}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${isHttps(req) ? '; Secure' : ''}`, 'hl=1; HttpOnly; SameSite=Strict; Path=/; Max-Age=5'] });
     }
@@ -623,6 +662,7 @@ http.createServer(async (req, res) => {
 }).listen(PORT, HOST, () => {
   console.log(`Proxy running at http://${HOST}:${PORT}  (${UPSTREAM ? 'upstream: ' + UPSTREAM.replace(/\/\/.*@/, '//***@') : 'direct'})`);
   status.start();
+  telemetry.start();
   const b = data.bootMessage();
   if (b) {
     const line = '='.repeat(58);

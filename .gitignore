@@ -11,3 +11,10 @@ avatars/
 node_modules/
 games/
 movies/
+
+# my notes for Claude: stays on this computer
+CLAUDE.md
+
+# desktop control app build output
+control/target/
+*.exe

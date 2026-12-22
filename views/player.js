@@ -15,7 +15,7 @@ var box=el('div','pl');box.tabIndex=0;v.parentNode.insertBefore(box,v);box.appen
 v.controls=false;
 var big=btn('pl-big','Play',I.play),bar=el('div','pl-bar'),seek=el('input','pl-seek');
 seek.type='range';seek.min=0;seek.max=1000;seek.step=1;seek.value=0;seek.setAttribute('aria-label','Seek');
-var row=el('div','pl-row'),play=btn('pl-play','Play (K)',I.play),mute=btn('pl-mute','Mute (M)',I.vol),vol=el('input','pl-vol'),time=el('span','pl-time','0:00 / 0:00'),gap=el('span','pl-gap');
+var row=el('div','pl-row'),play=btn('pl-play','Play (K)',I.play),mute=btn('pl-mute','Mute (M)',I.vol),vol=el('input','pl-vol'),time=el('span','pl-time','<span class="pl-cur">0:00</span><span class="pl-tot"> / 0:00</span>'),gap=el('span','pl-gap');
 vol.type='range';vol.min=0;vol.max=1;vol.step=0.05;vol.setAttribute('aria-label','Volume');
 var cc=btn('pl-cc','Captions (C)','CC'),spd=btn('pl-spd','Speed','1×'),pip=btn('pl-pip','Picture in picture',I.pip),full=btn('pl-full','Full screen (F)',I.full);
 var menu=el('div','pl-menu');menu.hidden=true;
@@ -27,7 +27,7 @@ function paintSeek(){var d=v.duration||0,p=d?v.currentTime/d*100:0,b=0;
  if(d)for(var i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=v.currentTime+1)b=Math.max(b,v.buffered.end(i)/d*100);
  if(!dragging)seek.value=Math.round(p*10);else p=seek.value/10;
  seek.style.setProperty('--at',p+'%');seek.style.setProperty('--buf',Math.max(p,b)+'%');
- time.textContent=fmt(dragging?p/100*d:v.currentTime)+' / '+fmt(d)}
+ time.firstChild.textContent=fmt(dragging?p/100*d:v.currentTime);time.lastChild.textContent=' / '+fmt(d)}
 ['timeupdate','progress','durationchange','loadedmetadata','seeked'].forEach(function(n){v.addEventListener(n,paintSeek)});
 seek.addEventListener('input',function(){dragging=true;paintSeek()});
 seek.addEventListener('change',function(){if(v.duration)v.currentTime=seek.value/1000*v.duration;dragging=false});
@@ -72,14 +72,31 @@ v.textTracks.addEventListener&&v.textTracks.addEventListener('change',paintCc);
 // picture in picture, full screen
 if(!document.pictureInPictureEnabled||!v.requestPictureInPicture)pip.hidden=true;
 pip.onclick=function(){(document.pictureInPictureElement?document.exitPictureInPicture():v.requestPictureInPicture()).catch(function(){})};
-function fs(){if(document.fullscreenElement)document.exitFullscreen();else if(box.requestFullscreen)box.requestFullscreen().catch(function(){});else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen()}
+// full screen: the browser's own if it allows it, otherwise the player fills the window itself (so it always does something)
+var filled=false,exit=btn('pl-exit','Exit full screen','✕');box.appendChild(exit);
+function realFull(){return document.fullscreenElement||document.webkitFullscreenElement}
+function fill(on){if(on===filled)return;filled=on;box.classList.toggle('pl-fill',on);document.documentElement.classList.toggle('pl-noscroll',on);
+ if(on)history.pushState({plFill:1},'');else if(history.state&&history.state.plFill)history.back();wake()}
+window.addEventListener('popstate',function(){if(filled){filled=false;box.classList.remove('pl-fill');document.documentElement.classList.remove('pl-noscroll')}});
+function landscape(on){try{var o=screen.orientation;if(on)o.lock('landscape').catch(function(){});else o.unlock()}catch(e){}}
+function fs(){
+ if(filled){fill(false);return}
+ if(realFull()){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}
+ var ask=box.requestFullscreen||box.webkitRequestFullscreen;
+ if(!ask){if(v.webkitEnterFullscreen&&/iPhone|iPod/.test(navigator.userAgent))v.webkitEnterFullscreen();else fill(true);return}
+ try{var r=ask.call(box);if(r&&r.then)r.then(function(){landscape(true)},function(){fill(true)})}catch(e){fill(true)}
+ setTimeout(function(){if(!realFull()&&!filled)fill(true)},700) // some browsers never answer; do not leave the button dead
+}
+exit.onclick=function(e){e.stopPropagation();fs()};
+document.addEventListener('fullscreenchange',function(){if(!realFull())landscape(false)});
 full.onclick=fs;
 
 // controls hide while playing
 var idle;
 function wake(){box.classList.add('show');clearTimeout(idle);if(!v.paused&&menu.hidden)idle=setTimeout(function(){box.classList.remove('show')},2500)}
 box.addEventListener('pointermove',wake);box.addEventListener('focusin',wake);
-box.addEventListener('pointerleave',function(){if(!v.paused&&menu.hidden)box.classList.remove('show')});
+box.addEventListener('pointerleave',function(e){if(e.pointerType==='touch')return; // a finger leaves the moment it lifts
+ if(!v.paused&&menu.hidden)box.classList.remove('show')});
 var wasShown=true,touch=false;
 v.addEventListener('pointerdown',function(e){touch=e.pointerType==='touch';wasShown=box.classList.contains('show')});
 v.addEventListener('click',function(){if(!menu.hidden){closeMenu();return}
@@ -99,7 +116,7 @@ document.addEventListener('keydown',function(e){
  function jump(s){v.currentTime=Math.max(0,Math.min(d||1e9,v.currentTime+s))}
  if(k===' '||k==='k')toggle();else if(k==='ArrowLeft')jump(-5);else if(k==='ArrowRight')jump(5);else if(k==='j')jump(-10);else if(k==='l')jump(10);
  else if(k==='ArrowUp'){v.muted=false;v.volume=Math.min(1,v.volume+0.05)}else if(k==='ArrowDown')v.volume=Math.max(0,v.volume-0.05);
- else if(k==='m')mute.onclick();else if(k==='f')fs();else if(k==='c')toggleCc();else if(k==='Escape')closeMenu();
+ else if(k==='m')mute.onclick();else if(k==='f')fs();else if(k==='c')toggleCc();else if(k==='Escape'){if(filled)fill(false);else closeMenu()}
  else if(k>='0'&&k<='9'&&d)v.currentTime=d*Number(k)/10;else return;
  e.preventDefault();wake()});
 

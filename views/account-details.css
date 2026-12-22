@@ -5,5 +5,5 @@
 table{width:100%;border-collapse:collapse;font-size:13.5px}th{text-align:left;font-size:12px;letter-spacing:.6px;text-transform:uppercase;color:var(--mu);padding:6px 8px;border-bottom:1px solid var(--line)}td{padding:7px 8px;border-bottom:1px solid rgba(255,255,255,.05)}
 .sel{padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--inp);color:var(--tx);font:inherit}
 .tl div{padding:5px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:13.5px}.tl .k{display:inline-block;min-width:92px;color:var(--mu);font-size:12px}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#444b5f;margin-right:8px}.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#444b5f;margin-right:8px}.dot.on{background:var(--ok);box-shadow:none}
 .fl{color:var(--bad);font-size:12px;margin-left:6px}

@@ -7,11 +7,11 @@ async function show(){
   pn=el('div','position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.6);display:grid;place-items:center;font:14px system-ui,sans-serif;color:#e8ecf5');
   var c=el('div','background:#141a28;border:1px solid #2c3550;border-radius:14px;padding:18px 20px;width:min(520px,92vw);max-height:84vh;overflow:auto');pn.append(c);
   pn.onclick=function(e){if(e.target===pn){pn.remove();pn=null}};
-  c.append(el('h3','margin:0 0 6px','💾 Your save files'));
+  var hd=el('h3','margin:0 0 6px');hd.innerHTML='<i class="ph ph-floppy-disk"></i> Your save files';c.append(hd);
   c.append(el('p','margin:0 0 12px;color:#9aa3b8;font-size:13px;line-height:1.45','In the game, export your save to a file, then upload that file here. To continue on another device, download it from here and import it in the game.'));
   var st=el('div','color:#9aa3b8;font-size:13px;margin:8px 0','Loading…'),box=el('div');c.append(box,st);
   var inp=document.createElement('input');inp.type='file';inp.hidden=true;
-  var up=btn('⬆ Upload a save file','background:#6d8dff;border-color:#6d8dff;color:#0d1017;font-weight:600'),cl=btn('Close','margin-left:8px');
+  var up=btn('Upload a save file','background:#6d8dff;border-color:#6d8dff;color:#0d1017;font-weight:600'),cl=btn('Close','margin-left:8px');var ui=el('i');ui.className='ph ph-upload-simple';up.prepend(ui,' ');
   up.onclick=function(){inp.click()};cl.onclick=function(){pn.remove();pn=null};
   c.append(el('div','margin-top:12px'),inp);c.lastChild.previousSibling.append(up,cl);
   async function load(){
