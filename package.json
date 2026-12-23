@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "setup": "node setup.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "undici": "^7.0.0"

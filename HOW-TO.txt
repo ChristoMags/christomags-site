@@ -36,3 +36,17 @@ CLOUDFLARE (spam protection)
 - In the Cloudflare dashboard (christomags.com): Security > Bots > turn on "Bot Fight Mode".
   If someone is attacking: Security > Settings > "Under Attack Mode".
 - The server also limits logins, sign-ups and request rates by itself.
+
+SECOND ADDRESS FOR PROXIED PAGES AND GAMES (needed for admins to use them)
+Without it, a website or game opened through the site runs at the same address as the admin
+panel and could act as you, so admin accounts are blocked from them.
+First: games keep progress in the browser per address. Export any saves you care about
+before you switch this on.
+1. In a terminal:   cloudflared tunnel route dns proxy p.christomags.com
+2. In %USERPROFILE%\.cloudflared\config.yml, add above the "http_status:404" line:
+     - hostname: p.christomags.com
+       service: http://127.0.0.1:8080
+3. In config.json add:   "contentUrl": "https://p.christomags.com",
+   ("publicUrl" must be "https://christomags.com")
+4. Quit Dusk Control completely ("Stop site and quit") and start it again.
+It must be a subdomain of the site's own domain, not a different domain.

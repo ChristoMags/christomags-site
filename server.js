@@ -26,6 +26,7 @@ import { DIALOG_JS } from './lib/dialog.js';
 import { noteError } from './lib/health.js';
 import * as backup from './lib/backup.js';
 import * as movies from './lib/movies.js';
+import { isPrivate, isVisitorHeader, siteAddresses, fromOwnPage } from './lib/guard.js';
 
 // ---------- config ----------
 let cfg;
@@ -41,7 +42,10 @@ const dispatcher = UPSTREAM
   ? new ProxyAgent(UPSTREAM)
   : new Agent({ connect: { timeout: 15000 } });
 const SESSION_MS = (cfg.sessionHours || 12) * 3600e3;
-const SHIM = PING_JS + '\n' + fs.readFileSync(new URL('./public/shim.js', import.meta.url), 'utf8'); // ping popups also work on proxied pages
+let SPLIT;
+try { SPLIT = siteAddresses(cfg); } catch (e) { console.error(e.message); process.exit(1); }
+const PAGE_SHIM = fs.readFileSync(new URL('./public/shim.js', import.meta.url), 'utf8');
+const SHIM = PING_JS + '\n' + PAGE_SHIM; // ping popups also work on proxied pages, but only when they share the site's address
 
 // ---------- auth ----------
 const sign = (s) => crypto.createHmac('sha256', cfg.sessionSecret).update(s).digest('hex');
@@ -55,8 +59,13 @@ class SessionMap extends Map { set(k, v) { super.set(k, v); saveSessions(); retu
 const sessions = new SessionMap();
 try { const now = Date.now(); for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(SESS_FILE, 'utf8')))) if (v && v.exp > now) Map.prototype.set.call(sessions, k, v); } catch {}
 const makeToken = (info) => { const id = crypto.randomBytes(12).toString('hex'), exp = Date.now() + SESSION_MS; sessions.set(id, { exp, ...info }); const b = `${id}.${exp}`; return `${b}.${sign(b)}`; };
+// The cookie that signs someone in. With two addresses it gets the __Host- prefix on https, so a script on the
+// content address cannot plant or replace it.
+const sessName = (req) => (SPLIT && req.headers.host === SPLIT.mainHost && isHttps(req) ? '__Host-sess' : 'sess');
+const cookieOf = (req, name) => new RegExp('(?:^|;\\s*)' + name + '=([^;]+)').exec(req.headers.cookie || '');
+const sessCookie = (req, info) => `${sessName(req)}=${makeToken(info)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${isHttps(req) ? '; Secure' : ''}`;
 function getSession(req) {
-  const m = /(?:^|;\s*)sess=([^;]+)/.exec(req.headers.cookie || '');
+  const m = cookieOf(req, sessName(req));
   if (!m) return null;
   const [id, exp, sig] = m[1].split('.');
   if (!sig || +exp < Date.now()) return null;
@@ -106,11 +115,6 @@ function jarFor(sid, host) {
 }
 
 // ---------- SSRF guard ----------
-const isPrivate = (ip) => {
-  if (net.isIPv6(ip)) { const l = ip.toLowerCase(); return l === '::1' || l.startsWith('fc') || l.startsWith('fd') || l.startsWith('fe80') || l.startsWith('::ffff:') && isPrivate(l.slice(7)); }
-  const [a, b] = ip.split('.').map(Number);
-  return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
-};
 async function assertAllowed(u) {
   if (!/^https?:$/.test(u.protocol)) throw new Error('Only http/https URLs are allowed');
   if (cfg.allowPrivateTargets) return;
@@ -135,7 +139,7 @@ function rewriteCss(css, base) {
     .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (m, q, u) => `url(${q}${rw(u, base)}${q})`)
     .replace(/@import\s+(['"])(.*?)\1/gi, (m, q, u) => `@import ${q}${rw(u, base)}${q}`);
 }
-function rewriteHtml(html, base) {
+function rewriteHtml(html, base, shim) {
   // <meta http-equiv="refresh" content="0; url=..."> would otherwise send the browser straight to the real site
   html = html.replace(/<meta\b[^>]*>/gi, (tag) => /http-equiv\s*=\s*["']?refresh/i.test(tag)
     ? tag.replace(/(content\s*=\s*["'][^"']*?url\s*=\s*)([^"']+)/i, (m, a, u) => a + rw(u.trim().replace(/&amp;/g, '&'), base)) : tag);
@@ -149,22 +153,62 @@ function rewriteHtml(html, base) {
   });
   html = html.replace(/<style([^>]*)>([\s\S]*?)<\/style>/gi, (m, a, css) => `<style${a}>${rewriteCss(css, base)}</style>`);
   html = html.replace(/(\sstyle\s*=\s*)("([^"]*)"|'([^']*)')/gi, (m, pre, q, a, b) => `${pre}${q[0]}${rewriteCss(a ?? b, base)}${q[0]}`);
-  const inject = `<script>window.__PROXY_BASE=${JSON.stringify(base)};</script><script>${SHIM}</script>`;
+  const inject = `<script>window.__PROXY_BASE=${JSON.stringify(base)};</script><script>${shim}</script>`;
   return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + inject) : inject + html;
 }
 
 // ---------- helpers ----------
 const SKIP_REQ = new Set(['host', 'cookie', 'connection', 'content-length', 'accept-encoding', 'origin', 'referer', 'x-forwarded-for', 'transfer-encoding']);
-const SKIP_RES = new Set(['content-security-policy', 'content-security-policy-report-only', 'x-frame-options', 'strict-transport-security', 'content-encoding', 'content-length', 'transfer-encoding', 'connection', 'set-cookie', 'location', 'cache-control', 'report-to', 'nel']);
+const SKIP_RES = new Set(['content-security-policy', 'content-security-policy-report-only', 'x-frame-options', 'strict-transport-security', 'content-encoding', 'content-length', 'transfer-encoding', 'connection', 'set-cookie', 'location', 'cache-control', 'report-to', 'nel',
+  'clear-site-data', 'service-worker-allowed']); // clear-site-data would wipe the sign-in cookie of the whole domain
 
 // ---------- proxying ----------
+// ---------- the content address (proxied pages and game files) ----------
+// It has its own cookie, made only from a short-lived ticket that the main address hands out in a redirect.
+// That cookie is signed differently from the sign-in cookie, so it is worth nothing on the main address.
+const ticket = (sid) => { const exp = Date.now() + 30e3; return `${sid}.${exp}.${sign(`enter.${sid}.${exp}`)}`; };
+const sameSig = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+function signedSession(value, kind) {
+  const [sid, exp, sig] = String(value || '').split('.');
+  if (!sig || +exp < Date.now() || !sameSig(sig, sign(`${kind}.${sid}.${exp}`))) return null;
+  const sess = sessions.get(sid); return sess && sess.exp > Date.now() ? { id: sid, sess } : null;
+}
+const handOff = (res, sid, to) => redirect(res, `${SPLIT.content}/__enter?t=${ticket(sid)}&to=${encodeURIComponent(to)}`);
+function enter(req, res, url) {
+  const s = signedSession(url.searchParams.get('t'), 'enter'), to = url.searchParams.get('to') || '';
+  if (!s || !/^\/(?![\/\\])/.test(to)) return false;
+  const exp = s.sess.exp;
+  redirect(res, to, { 'set-cookie': `csess=${s.id}.${exp}.${sign(`content.${s.id}.${exp}`)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.ceil((exp - Date.now()) / 1000)}${isHttps(req) ? '; Secure' : ''}` });
+  return true;
+}
+// Without a second address, a proxied page or a game could act as whoever is signed in. For an admin that means
+// the whole site, so admins are kept off them ("allowSharedOrigin": true in config.json turns this check off).
+function sharedOriginBlocked(res, id, shared) {
+  if (!shared || !id.admin || cfg.allowSharedOrigin) return false;
+  send(res, 403, uiPage({ title: 'Blocked for admins', id, body: `<div class="card" style="max-width:560px;margin:40px auto"><h1>Blocked for admin accounts</h1><p>Proxied pages and games would run at the same address as the admin panel, so their scripts could act as you.</p><p class="mu">${SPLIT ? `Open the site at <a href="${esc(SPLIT.main)}">${esc(SPLIT.main)}</a> instead.` : 'Set up the second address (see HOW-TO.txt), or use a non-admin account for browsing and games.'}</p><a class="btn" href="/">Back home</a></div>` }));
+  return true;
+}
+// YouTube thumbnails are shown on the site's own pages, so they get their own picture-only route instead of the proxy.
+const thumbUrl = (u) => '/thumb?u=' + encodeURIComponent(u);
+async function thumbnail(res, url) {
+  let u; try { u = new URL(url.searchParams.get('u') || ''); } catch { return send(res, 400, 'Bad address', 'text/plain'); }
+  if (u.protocol !== 'https:' || u.port || !/(^|\.)(ytimg\.com|ggpht\.com|googleusercontent\.com)$/.test(u.hostname)) return send(res, 400, 'Bad address', 'text/plain');
+  try {
+    const r = await request(u.href, { dispatcher, headersTimeout: 15000, bodyTimeout: 15000 });
+    const type = String(r.headers['content-type'] || '');
+    if (r.statusCode !== 200 || !/^image\/(jpeg|png|webp|gif|avif)\b/i.test(type)) { r.body.resume(); return send(res, 502, 'Not available', 'text/plain'); }
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
+    r.body.on('error', () => res.destroy()); res.on('close', () => r.body.destroy()); r.body.pipe(res);
+  } catch { if (!res.headersSent) send(res, 502, 'Not available', 'text/plain'); }
+}
+
 async function proxy(req, res, sid, target, id, ip) {
   let u;
   try { u = new URL(target); await assertAllowed(u); }
   catch (e) { return send(res, 400, `<h3>Blocked</h3><p>${esc(e.message)}</p><a href="/">Back</a>`); }
 
   const headers = {};
-  for (const [k, v] of Object.entries(req.headers)) if (!SKIP_REQ.has(k)) headers[k] = v;
+  for (const [k, v] of Object.entries(req.headers)) if (!SKIP_REQ.has(k) && !isVisitorHeader(k)) headers[k] = v;
   headers['accept-encoding'] = 'identity';
   headers.referer = u.origin + '/';
   const jar = jarFor(sid, u.host);
@@ -192,7 +236,7 @@ async function proxy(req, res, sid, target, id, ip) {
   if (type.includes('text/html') || type.includes('text/css')) {
     const text = await r.body.text();
     const m = /charset=([^;]+)/.exec(type); // we decode as utf-8; strip declared charset
-    const result = type.includes('html') ? rewriteHtml(text, u.href) : rewriteCss(text, u.href);
+    const result = type.includes('html') ? rewriteHtml(text, u.href, SPLIT && req.headers.host === SPLIT.contentHost ? PAGE_SHIM : SHIM) : rewriteCss(text, u.href);
     out['content-type'] = (type.includes('html') ? 'text/html' : 'text/css') + '; charset=utf-8';
     res.writeHead(r.statusCode, out); return res.end(result);
   }
@@ -240,11 +284,11 @@ async function ytHandle(req, res, url, id, ip) {
       const fv = id.guest ? [] : ud.get(id.name).favVideos;
       const wh = id.guest ? [] : ud.get(id.name).watch;
       const star = favStar(id.name, id.guest);
-      const thumb = (v, title) => `<span class="fw"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + v + '/mqdefault.jpg')}">${star(v, title)}</span>`;
+      const thumb = (v, title) => `<span class="fw"><img loading="lazy" src="${thumbUrl('https://i.ytimg.com/vi/' + v + '/mqdefault.jpg')}">${star(v, title)}</span>`;
       const fmtT = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
       const recent = '<div id="recent">' + (wh.length ? `<div style="display:flex;align-items:center;margin:0 0 12px"><h2 style="margin:0"><i class="ph ph-clock"></i> Recently watched</h2><button class="btn sec sm" id="cw" type="button" style="margin-left:auto">Clear history</button></div><div class="g">${wh.slice(0, 12).map((e) => { const part = e.pos >= 3 && e.dur && e.pos < e.dur - 15; return `<a href="/yt/watch?v=${e.id}">${thumb(e.id, e.title)}<div>${esc(e.title)}</div>${part ? `<small><i class="ph ph-play"></i> Resume at ${fmtT(e.pos)}</small><div style="height:3px;background:#2c3550;border-radius:2px;margin-top:4px"><div style="height:3px;width:${Math.min(100, Math.round(e.pos / e.dur * 100))}%;background:var(--ac);border-radius:2px"></div></div>` : ''}</a>`; }).join('')}</div><script>document.getElementById('cw').onclick=function(){siteConfirm('Clear your watch history?',{ok:'Clear'}).then(function(y){if(y)fetch('/api/me/clearwatch',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(){softRefresh(['#recent'])})})}</script><div style="height:22px"></div>` : '') + '</div>';
       const favList = fv.length ? `<h2 style="margin:0 0 12px"><i class="ph ph-star"></i> Your favorite videos</h2><div class="g">${fv.map((e) => `<a href="/yt/watch?v=${e.id}">${thumb(e.id, e.title)}<div>${esc(e.title)}</div></a>`).join('')}</div>` : (id.guest ? '' : '<p class="mu">Press ☆ on a video to keep it here.</p>');
-      return page((id.guest ? '' : playlistSection(id.name, enc)) + recent + '<div id="favv">' + favList + '</div>');
+      return page((id.guest ? '' : playlistSection(id.name, thumbUrl)) + recent + '<div id="favv">' + favList + '</div>');
     }
     if (p === '/yt/search') {
       const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
@@ -262,7 +306,7 @@ async function ytHandle(req, res, url, id, ip) {
         const fmtN = (n) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'K' : String(n);
         const rows = (out.entries || []).filter((e) => e && /^UC[\w-]{22}$/.test(e.channel_id || e.id)).map((e) => {
           const th = (e.thumbnails || []).map((t) => t.url).filter(Boolean).pop();
-          const img = th ? `<img loading="lazy" src="${enc(th.startsWith('//') ? 'https:' + th : th)}" style="width:72px;height:72px;border-radius:50%;object-fit:cover;flex:none">` : '<span style="width:72px;height:72px;border-radius:50%;background:#2c3550;flex:none"></span>';
+          const img = th ? `<img loading="lazy" src="${thumbUrl(th.startsWith('//') ? 'https:' + th : th)}" style="width:72px;height:72px;border-radius:50%;object-fit:cover;flex:none">` : '<span style="width:72px;height:72px;border-radius:50%;background:#2c3550;flex:none"></span>';
           return `<a href="/yt/channel?c=${e.channel_id || e.id}" style="display:flex;align-items:center;gap:16px;padding:10px 12px;border-radius:12px">${img}<div><div>${esc(e.channel || e.title || '')}</div>${e.channel_follower_count ? `<small>${fmtN(e.channel_follower_count)} subscribers</small>` : ''}</div></a>`;
         }).join('');
         return page(tabs + (rows || '<p class="mu">No creators found.</p>'));
@@ -270,7 +314,7 @@ async function ytHandle(req, res, url, id, ip) {
       const out = JSON.parse(await ytRun(['--flat-playlist', '-J', '--no-warnings', 'ytsearch16:' + q]));
       const star = favStar(id.name, id.guest);
       const items = (out.entries || []).filter((e) => e && /^[\w-]{11}$/.test(e.id)).map((e) =>
-        `<a href="/yt/watch?v=${e.id}"><span class="fw"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + e.id + '/mqdefault.jpg')}">${star(e.id, e.title)}</span><div>${esc(e.title)}</div><small>${esc(e.channel || e.uploader || '')}</small></a>`).join('');
+        `<a href="/yt/watch?v=${e.id}"><span class="fw"><img loading="lazy" src="${thumbUrl('https://i.ytimg.com/vi/' + e.id + '/mqdefault.jpg')}">${star(e.id, e.title)}</span><div>${esc(e.title)}</div><small>${esc(e.channel || e.uploader || '')}</small></a>`).join('');
       return page(tabs + (items ? `<div class="g">${items}</div>` : '<p class="mu">No results.</p>'));
     }
     if (p === '/yt/channel') {
@@ -280,12 +324,12 @@ async function ytHandle(req, res, url, id, ip) {
       data.logAct(id.name, 'youtube-channel', out.channel || out.title || cid, ip);
       const star = favStar(id.name, id.guest);
       const items = (out.entries || []).filter((e) => e && /^[\w-]{11}$/.test(e.id)).map((e) =>
-        `<a href="/yt/watch?v=${e.id}"><span class="fw"><img loading="lazy" src="${enc('https://i.ytimg.com/vi/' + e.id + '/mqdefault.jpg')}">${star(e.id, e.title)}</span><div>${esc(e.title)}</div></a>`).join('');
+        `<a href="/yt/watch?v=${e.id}"><span class="fw"><img loading="lazy" src="${thumbUrl('https://i.ytimg.com/vi/' + e.id + '/mqdefault.jpg')}">${star(e.id, e.title)}</span><div>${esc(e.title)}</div></a>`).join('');
       return page(`<h2 style="margin:0 0 14px">${esc(out.channel || out.uploader || (out.title || '').replace(/ - Videos$/, '') || 'Channel')}</h2>` + (items ? `<div class="g">${items}</div>` : '<p class="mu">No videos found.</p>'));
     }
     if (p === '/yt/playlist') {
       if (id.guest) return redirect(res, '/yt');
-      const html = playlistPage(id.name, url.searchParams.get('l') || '', enc);
+      const html = playlistPage(id.name, url.searchParams.get('l') || '', thumbUrl);
       return html ? page(html) : redirect(res, '/yt');
     }
     const vid = url.searchParams.get('v') || '';
@@ -443,7 +487,7 @@ async function handleLogin(req, res, ip, joinCode = '') {
   const mode = f.get('mode') || 'in';
   const done = (info) => {
     fails.delete(ip);
-    return redirect(res, '/', { 'set-cookie': `sess=${makeToken({ ...info, ip, dev: ud.device(req.headers['user-agent']), at: Date.now() })}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${isHttps(req) ? '; Secure' : ''}` });
+    return redirect(res, '/', { 'set-cookie': sessCookie(req, { ...info, ip, dev: ud.device(req.headers['user-agent']), at: Date.now() }) });
   };
   if (mode === 'guest') {
     if (!S.allowGuests) return show(403, 'Guest access is turned off.', 'in');
@@ -564,7 +608,12 @@ http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
     const ip = realIp(req);
-    const ss = getSession(req);
+    // which address is this? With no "contentUrl" there is only one, and it serves everything.
+    const onContent = !!SPLIT && req.headers.host === SPLIT.contentHost;
+    const split = !!SPLIT && req.headers.host === SPLIT.mainHost; // any other name (localhost) counts as one shared address
+    if (onContent && url.pathname === '/__enter' && enter(req, res, url)) return;
+    const ss = onContent ? signedSession(cookieOf(req, 'csess')?.[1], 'content') : getSession(req);
+    if (!onContent) { res.setHeader('x-frame-options', 'SAMEORIGIN'); res.setHeader('content-security-policy', "frame-ancestors 'self'"); } // no other page may frame the site and steal clicks
     let id = null;
     if (ss) { id = data.identityOf(ss.sess); if (!id) sessions.delete(ss.id); else ss.sess.seen = Date.now(); }
     telemetry.hit(req, res, ip, !!id);
@@ -580,32 +629,51 @@ http.createServer(async (req, res) => {
     if (url.pathname === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n', 'text/plain');
     if (adminState.shutdown && !(id && id.admin)) return redirect(res, 'https://www.google.com/');
 
-    if (url.pathname === '/privacy') return send(res, 200, privacyPage());
-    if (url.pathname === '/join') { // invite link: opens the sign-up form with the code filled in
+    if (onContent) { // nothing but proxied pages and game files here: no sign-in form, no account pages
+      if (url.pathname === '/' || url.pathname === '/__enter') return redirect(res, SPLIT.main + '/');
+      if (!id) return send(res, 403, `<h3>Sign in first</h3><p><a href="${esc(SPLIT.main + req.url)}">Continue on the main site</a></p>`);
+    } else if (req.method !== 'GET' && req.method !== 'HEAD' && !url.pathname.startsWith(P) && !fromOwnPage(req.headers)) {
+      return send(res, 403, 'This request did not come from a page of this site.', 'text/plain'); // e.g. a proxied page posting to the admin panel
+    }
+
+    if (!onContent && url.pathname === '/privacy') return send(res, 200, privacyPage());
+    if (!onContent && url.pathname === '/join') { // invite link: opens the sign-up form with the code filled in
       if (id) return redirect(res, '/');
       const c = String(url.searchParams.get('c') || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 12);
       return send(res, 200, loginPage('', 'up', data.settings(), c, siteOrigin(req)));
     }
-    if (url.pathname === '/login') { if (id && req.method !== 'POST') return redirect(res, '/'); return await handleLogin(req, res, ip); }
-    if (!id && req.method === 'GET' && !/(?:^|;\s*)(nohome|hl)=1/.test(req.headers.cookie || '')) { // trusted home network: sign in automatically
+    if (!onContent && url.pathname === '/login') { if (id && req.method !== 'POST') return redirect(res, '/'); return await handleLogin(req, res, ip); }
+    if (!id && !onContent && req.method === 'GET' && !/(?:^|;\s*)(nohome|hl)=1/.test(req.headers.cookie || '')) { // trusted home network: sign in automatically
       // loop guard: if a browser keeps the cookie from this redirect, it never comes back here; if it drops it (cookies blocked, in-app browsers), stop after 2 tries and show the sign-in page instead of redirecting forever
       const hk = ip + '|' + (req.headers['user-agent'] || ''), ht = (homeTries.get(hk) || []).filter((t) => Date.now() - t < 30e3);
       const home = ht.length >= 2 ? null : data.homeAccountFor(ip);
       if (home) { ht.push(Date.now()); homeTries.set(hk, ht); if (homeTries.size > 500) homeTries.clear(); }
       if (home) ud.recordLogin(home, ip, req.headers['user-agent'], 'home network');
-      if (home) return redirect(res, req.url, { 'set-cookie': [`sess=${makeToken({ user: home, ip, dev: ud.device(req.headers['user-agent']), at: Date.now() })}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${isHttps(req) ? '; Secure' : ''}`, 'hl=1; HttpOnly; SameSite=Strict; Path=/; Max-Age=5'] });
+      if (home) return redirect(res, req.url, { 'set-cookie': [sessCookie(req, { user: home, ip, dev: ud.device(req.headers['user-agent']), at: Date.now() }), 'hl=1; HttpOnly; SameSite=Strict; Path=/; Max-Age=5'] });
     }
     if (!id) return redirect(res, '/login');
     { const pr = data.presence.get(id.name), dt = Date.now() - (pr?.seen || 0); if (!id.guest && dt > 0 && dt < 90e3) ud.bumpStat(id.name, 'ms', Math.min(dt, 60e3)); }
     data.touch(id, ip);
-    if (req.method === 'GET' && req.headers['sec-fetch-dest'] !== 'empty' && PAGE_LABELS[url.pathname]) data.logAct(id.name, 'page', PAGE_LABELS[url.pathname], ip);
+    if (!onContent && req.method === 'GET' && req.headers['sec-fetch-dest'] !== 'empty' && PAGE_LABELS[url.pathname]) data.logAct(id.name, 'page', PAGE_LABELS[url.pathname], ip);
 
-    if (url.pathname === '/logout') { jars.delete(ss.id); sessions.delete(ss.id); return redirect(res, '/login', { 'set-cookie': ['sess=; Max-Age=0; Path=/', 'nohome=1; HttpOnly; SameSite=Strict; Path=/'] }); }
+    if (!onContent && url.pathname === '/logout') {
+      if (req.headers['sec-fetch-site'] && !fromOwnPage(req.headers)) return redirect(res, '/'); // another page may not sign you out
+      jars.delete(ss.id); sessions.delete(ss.id); return redirect(res, '/login', { 'set-cookie': [`${sessName(req)}=; Max-Age=0; Path=/${isHttps(req) ? '; Secure' : ''}`, 'nohome=1; HttpOnly; SameSite=Strict; Path=/'] });
+    }
     const whole = data.access(id, 'all');
     if (!whole.ok) return send(res, 403, blockedPage(id, whole, 'all'));
     const need = (f) => { const r = data.access(id, f); if (r.ok) return true; send(res, 403, blockedPage(id, r, data.LABEL[f])); return false; };
     const sid = ss.id, path0 = url.pathname;
 
+    if (onContent) { // only the routes below: /go, /games/raw/ and the proxy
+      if (path0 === '/go') { /* the search bar on proxied pages */ }
+      else if (path0.startsWith('/games/raw/')) { if (!need('games')) return; return gamesHandle(req, res, url, id, ip); }
+      else return proxyRoutes();
+    } else if (split && (path0.startsWith(P) || path0.startsWith('/games/raw/'))) {
+      return handOff(res, sid, req.url);
+    }
+
+    if (path0 === '/thumb') { if (!need('youtube')) return; return await thumbnail(res, url); }
     if (path0 === '/') return send(res, 200, homePage(id, data.settings(), data.ytStatus(id), id.guest ? null : Object.assign({}, ud.get(id.name), { sugs: extras.suggestionsOf(id.name) })));
     if (path0 === '/api/ann') return json(res, announcement());
     if (path0 === '/help') { // Help is just a direct message to the site owner
@@ -641,23 +709,28 @@ http.createServer(async (req, res) => {
       return await saveHandle(req, res, url, id);
     }
     if (path0 === '/chat' || path0.startsWith('/chat/')) { if (!need('chat')) return; return await chatHandle(req, res, url, id, data.access(id, 'dms').ok); }
-    if (path0 === '/games' || path0.startsWith('/games/')) { if (!need('games')) return; return gamesHandle(req, res, url, id, ip); }
+    if (path0 === '/games' || path0.startsWith('/games/')) { if (!need('games')) return; if (path0.startsWith('/games/raw/') && sharedOriginBlocked(res, id, true)) return; return gamesHandle(req, res, url, id, ip); }
     if (path0 === '/yt' || path0.startsWith('/yt/')) { if (!need('youtube')) return; return await ytHandle(req, res, url, id, ip); }
 
-    // pages loaded through the proxy sometimes ask for files relative to themselves; resolve those against the page's own address
-    const refBase = (() => { const m = /\/p\/([^?#]+)/.exec(req.headers.referer || ''); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } })();
-    if (path0.startsWith(P)) {
-      if (!need('proxy')) return;
-      const raw = req.url.slice(P.length);
-      let target; try { target = decodeURIComponent(raw.split('?')[0]); } catch { return send(res, 400, 'Bad URL'); }
-      // query appended by forms (GET) lands after '?': merge into target
-      const extra = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : '';
-      if (extra) target += (target.includes('?') ? '&' : '?') + extra;
-      if (!/^[a-z][a-z0-9+.-]*:/i.test(target) && refBase) { try { target = new URL(target, refBase).href; } catch { return send(res, 400, 'Bad URL'); } }
+    if (split) return send(res, 404, 'Not found'); // nothing is proxied on the main address
+    return proxyRoutes();
+
+    async function proxyRoutes() {
+      // pages loaded through the proxy sometimes ask for files relative to themselves; resolve those against the page's own address
+      const refBase = (() => { const m = /\/p\/([^?#]+)/.exec(req.headers.referer || ''); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } })();
+      let target;
+      if (path0.startsWith(P)) {
+        const raw = req.url.slice(P.length);
+        try { target = decodeURIComponent(raw.split('?')[0]); } catch { return send(res, 400, 'Bad URL'); }
+        // query appended by forms (GET) lands after '?': merge into target
+        const extra = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : '';
+        if (extra) target += (target.includes('?') ? '&' : '?') + extra;
+        if (!/^[a-z][a-z0-9+.-]*:/i.test(target) && refBase) { try { target = new URL(target, refBase).href; } catch { return send(res, 400, 'Bad URL'); } }
+      } else if (refBase) { try { target = new URL(req.url, refBase).href; } catch {} }
+      if (target === undefined) return send(res, 404, 'Not found');
+      if (!need('proxy') || sharedOriginBlocked(res, id, !onContent)) return;
       return proxy(req, res, sid, target, id, ip);
     }
-    if (refBase && need('proxy')) { let t; try { t = new URL(req.url, refBase).href; } catch {} if (t) return proxy(req, res, sid, t, id, ip); return; }
-    send(res, 404, 'Not found');
   } catch (e) { console.error(e); if (!res.headersSent) send(res, 500, 'Server error'); else res.end(); }
 }).listen(PORT, HOST, () => {
   console.log(`Proxy running at http://${HOST}:${PORT}  (${UPSTREAM ? 'upstream: ' + UPSTREAM.replace(/\/\/.*@/, '//***@') : 'direct'})`);
