@@ -135,3 +135,11 @@ test('the hide key and its site are saved per account and checked', async () => 
   assert.equal((await kid.post('/api/me/panic', { key: 'Ctrl+<script>', url: 'https://example.com' })).status, 400);
   assert.equal((await kid.post('/api/me/panic', { key: 'KeyH', url: 'javascript:alert(1)' })).status, 400);
 });
+
+test('loading the hide-key site directly is checked first, and never reaches addresses on this network', async () => {
+  const r = await kid.post('/api/me/panic', { key: 'Alt+KeyQ', url: base + '/page', direct: true });
+  assert.equal(r.status, 400);
+  assert.match(JSON.parse(r.text).error, /cannot be loaded directly/);
+  assert.equal((await kid.post('/api/me/panic', { key: 'Alt+KeyQ', url: base + '/page', direct: false })).status, 200, 'through the proxy it is fine');
+  assert.ok((await kid.get('/browse')).text.includes('"direct":false'));
+});
