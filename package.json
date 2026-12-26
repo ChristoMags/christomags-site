@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "setup": "node setup.js",
+    "setup": "node scripts/setup.js",
     "start": "node server.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
     "undici": "^7.0.0"

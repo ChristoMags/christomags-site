@@ -53,8 +53,8 @@ test('signing out ends the session', async () => {
 });
 
 test('movie and game addresses cannot reach other files', async () => {
-  for (const u of ['/yt/movies/file?f=../accounts.json', '/yt/movies/file?f=..%5Caccounts.json', '/yt/movies/sub?f=../config.json&n=0',
-    '/games/raw/folder/..%2F..%2Faccounts.json', '/games/raw/folder/%2e%2e%5c%2e%2e%5cconfig.json', '/games/raw/..%2Fconfig.json']) {
+  for (const u of ['/yt/movies/file?f=../data/accounts.json', '/yt/movies/file?f=..%5Cdata%5Caccounts.json', '/yt/movies/sub?f=../data/config.json&n=0', '/yt/movies/file?f=../accounts.json',
+    '/games/raw/folder/..%2F..%2Fdata%2Faccounts.json', '/games/raw/folder/%2e%2e%5c%2e%2e%5cdata%5cconfig.json', '/games/raw/..%2Fdata%2Fconfig.json', '/games/raw/folder/..%2F..%2Faccounts.json']) {
     const r = await kid.get(u);
     assert.ok(r.status >= 400 || r.status === 302, u + ' gave ' + r.status);
     assert.ok(!/passwordHash|sessionSecret/.test(r.text), u);

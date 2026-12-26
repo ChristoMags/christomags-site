@@ -77,6 +77,12 @@ pub struct SiteInfo {
     pub public_url: String,
 }
 
+/// A data file of the site. They live in data/; older sites kept them loose next to server.js.
+pub fn data_path(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join("data").join(name);
+    if p.exists() { p } else { dir.join(name) }
+}
+
 /// Find the site folder: next to the exe, up to three levels above it, or the working folder.
 pub fn find_site_dir() -> Option<PathBuf> {
     let mut starts: Vec<PathBuf> = Vec::new();
@@ -94,11 +100,11 @@ pub fn find_site_dir() -> Option<PathBuf> {
     if let Ok(c) = std::env::current_dir() {
         starts.push(c);
     }
-    starts.into_iter().find(|p| p.join("server.js").is_file() && p.join("config.json").is_file())
+    starts.into_iter().find(|p| p.join("server.js").is_file() && data_path(p, "config.json").is_file())
 }
 
 pub fn read_site_info(dir: &Path) -> SiteInfo {
-    let cfg: serde_json::Value = std::fs::read_to_string(dir.join("config.json"))
+    let cfg: serde_json::Value = std::fs::read_to_string(data_path(dir, "config.json"))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();

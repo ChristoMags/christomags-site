@@ -2,8 +2,9 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import readline from 'node:readline/promises';
+import { dataFile } from '../lib/paths.js';
 
-const FILE = new URL('./config.json', import.meta.url);
+const FILE = dataFile('config.json');
 let cfg = {};
 try { cfg = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch {}
 
@@ -27,4 +28,4 @@ cfg.allowPrivateTargets ??= false;
 cfg.sessionHours ??= 12;
 
 fs.writeFileSync(FILE, JSON.stringify(cfg, null, 2));
-console.log('\nSaved config.json. Start with: npm start');
+console.log('\nSaved data/config.json. Start with: npm start');

@@ -15,7 +15,7 @@
   };
   var open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (m, u) { arguments[1] = px(u); return open.apply(this, arguments); };
-  var wo = window.open; window.open = function (u) { arguments[0] = u ? px(u) : u; return wo.apply(this, arguments); };
+  var wo = window.open; window.open = function (u) { if (window.top !== window.self && u) { location.href = px(u); return null; } arguments[0] = u ? px(u) : u; return wo.apply(this, arguments); }; // inside the Browse frame a new window would show up in the browser's history
   ['src', 'href'].forEach(function (p) {
     [HTMLScriptElement, HTMLImageElement, HTMLLinkElement, HTMLAnchorElement, HTMLIFrameElement, HTMLSourceElement, HTMLMediaElement].forEach(function (C) {
       var d = Object.getOwnPropertyDescriptor(C.prototype, p); if (!d || !d.set) return;
@@ -80,7 +80,7 @@
     var h = a.getAttribute('href'), t = px(h);
     if (!h || t === h) return;
     e.preventDefault();
-    if (a.target === '_blank' || a.target === '_new' || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) wo.call(window, t, '_blank');
+    if (window.top === window.self && (a.target === '_blank' || a.target === '_new' || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1)) wo.call(window, t, '_blank');
     else location.href = t;
   }, true);
   document.addEventListener('submit', function (e) {
@@ -114,4 +114,29 @@
     try { var act = this.getAttribute('action'); if (act === null || act === '') act = B; if (act.indexOf('/p/') !== 0 && !/^(javascript:|#)/i.test(act)) this.setAttribute('action', px(act)); } catch (x) { }
     return fs.call(this);
   };
+})();
+
+// ---- inside the Browse page's frame: say where we are, and obey its buttons and its hide key ----
+(function () {
+  if (window.top === window.self) return;
+  var MAIN = window.__PROXY_MAIN || location.origin, hot = '';
+  function tell() { try { window.parent.postMessage({ dusk: 'nav', url: window.__PROXY_BASE || '', title: document.title || '' }, MAIN); } catch (e) { } }
+  tell();
+  function watch() { tell(); var t = document.querySelector('title'); if (t && window.MutationObserver) new MutationObserver(tell).observe(t, { childList: true, characterData: true, subtree: true }); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
+  window.addEventListener('message', function (e) {
+    if (e.source !== window.parent || e.origin !== MAIN || !e.data || e.data.dusk !== 'cmd') return;
+    var op = e.data.op;
+    if (op === 'back') history.back(); else if (op === 'forward') history.forward(); else if (op === 'reload') location.reload();
+    else if (op === 'hush') [].forEach.call(document.querySelectorAll('video,audio'), function (m) { try { m.pause(); } catch (x) { } });
+    else if (op === 'hotkey') hot = typeof e.data.key === 'string' ? e.data.key : '';
+  });
+  // only the one key combination the Browse page asked for is passed on: nothing else typed here leaves the page
+  document.addEventListener('keydown', function (e) {
+    if (!hot || e.repeat || /^(Control|Shift|Alt|Meta)(Left|Right)$/.test(e.code)) return;
+    var k = (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + (e.metaKey ? 'Meta+' : '') + e.code;
+    if (k !== hot) return;
+    var n = e.target && e.target.tagName; if (/^(INPUT|TEXTAREA|SELECT)$/.test(n) && !(e.ctrlKey || e.altKey || e.metaKey)) return;
+    e.preventDefault(); try { window.parent.postMessage({ dusk: 'panic' }, MAIN); } catch (x) { }
+  }, true);
 })();

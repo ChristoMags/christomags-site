@@ -2,7 +2,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { startSite } from './helpers.js';
+import { startSite, sleep } from './helpers.js';
 
 let site, kid, target, base, last;
 const bytes = Buffer.from([0, 1, 2, 255, 254, 128]);
@@ -18,6 +18,9 @@ before(async () => {
       if (req.url === '/style.css') return reply('text/css', '@import "more.css"; body{background:url(/bg.png)}');
       if (req.url === '/move') { res.writeHead(302, { location: '/page' }); return res.end(); }
       if (req.url === '/cookie') return reply('text/plain', 'ok', { 'set-cookie': 'token=abc; Path=/' });
+      if (req.url === '/hostile') return reply('text/html', '<html><head>' + '<meta '.repeat(60000) + '<style>'.repeat(60000));
+      if (req.url === '/hostile.css') return reply('text/css', 'url('.repeat(120000));
+      if (req.url === '/huge') return reply('text/html', Buffer.alloc(9e6, 97));
       if (req.url === '/file') return reply('application/octet-stream', bytes);
       reply('text/plain', 'echo');
     });
@@ -83,4 +86,52 @@ test('addresses on this computer are refused by default', async () => {
     const who = await strict.signIn('kid');
     for (const u of [base + '/page', `http://[::ffff:127.0.0.1]:${target.address().port}/`, 'file:///etc/passwd']) assert.equal((await who.get(P(u))).status, 400, u);
   } finally { await strict.remove(); }
+});
+
+test('pages built to make the rewriting slow do not freeze the site', async () => {
+  const t = Date.now();
+  assert.equal((await kid.get(P(base + '/hostile'))).status, 200);
+  assert.equal((await kid.get(P(base + '/hostile.css'))).status, 200);
+  assert.ok(Date.now() - t < 3000, 'took ' + (Date.now() - t) + ' ms');
+});
+
+test('a page too large to rewrite is refused instead of filling the memory', async () => {
+  assert.equal((await kid.get(P(base + '/huge'))).status, 502);
+});
+
+test('a visited address never appears in the browser history: searches open inside the Browse page', async () => {
+  const go = await kid.get('/go?url=' + encodeURIComponent(base + '/page'));
+  assert.equal(go.status, 302);
+  assert.match(go.headers.location, /^\/browse\?s=[\w-]+$/);
+  assert.ok(!go.headers.location.includes('127.0.0.1'));
+  const first = await kid.get(go.headers.location);
+  assert.equal(first.status, 200);
+  assert.ok(first.text.includes(JSON.stringify(base + '/page')), 'the first load starts the page');
+  const again = await kid.get(go.headers.location); // what clicking the entry in the browser history does
+  assert.equal(again.status, 200);
+  assert.ok(!again.text.includes('/page"'), 'the code works once');
+});
+
+test('a proxied page cannot be opened on its own, only inside the Browse frame', async () => {
+  assert.equal((await kid.get(P(base + '/page'), { 'sec-fetch-dest': 'document' })).status, 403);
+  assert.equal((await kid.get(P(base + '/page'), { 'sec-fetch-dest': 'iframe' })).status, 200);
+});
+
+test('recent pages are only remembered after the account turns it on', async () => {
+  const visit = () => kid.get(P(base + '/page'), { 'sec-fetch-dest': 'iframe' });
+  await visit(); await sleep(50);
+  assert.ok(!(await kid.get('/')).text.includes('/page'), 'off by default: nothing is kept');
+  assert.equal((await kid.post('/api/me/keephistory', { on: true })).status, 200);
+  await visit();
+  assert.ok((await kid.get('/')).text.includes('/page'), 'on: the visit is listed');
+  assert.equal((await kid.post('/api/me/keephistory', { on: false })).status, 200);
+  assert.ok(!(await kid.get('/')).text.includes('/page'), 'turning it off clears the list');
+});
+
+test('the hide key and its site are saved per account and checked', async () => {
+  assert.equal((await kid.post('/api/me/panic', { key: 'Ctrl+Shift+KeyH', url: 'https://example.com/a' })).status, 200);
+  const shell = (await kid.get('/browse')).text;
+  assert.ok(shell.includes('Ctrl+Shift+KeyH') && shell.includes('https://example.com/a'));
+  assert.equal((await kid.post('/api/me/panic', { key: 'Ctrl+<script>', url: 'https://example.com' })).status, 400);
+  assert.equal((await kid.post('/api/me/panic', { key: 'KeyH', url: 'javascript:alert(1)' })).status, 400);
 });

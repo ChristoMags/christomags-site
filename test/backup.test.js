@@ -36,7 +36,7 @@ test('the data files, game saves and avatars are in the backup', () => {
 });
 
 test('pinned messages are in the backup', () => {
-  assert.ok(fs.existsSync(site.file('pins.json')), 'the site should have written pins.json');
+  assert.ok(fs.existsSync(site.dataFile('pins.json')), 'the site should have written pins.json');
   assert.ok(has('pins.json'));
 });
 

@@ -1,7 +1,7 @@
 HOW TO USE (super short)
 ========================
 
-1. Double-click start.bat. Two windows open (the site + the Cloudflare tunnel).
+1. Double-click Dusk Control.exe (or scripts\start.bat). Two windows open (the site + the Cloudflare tunnel).
 2. FIRST TIME ONLY: look at the "Proxy server" window. It prints your admin
    username and password in a box. Write the password down.
 3. Go to https://christomags.com  ->  sign in as admin  ->  click "Admin" in the top bar.
@@ -20,10 +20,10 @@ ADMIN PANEL (top bar > Admin)
   set a new password, sign out, delete.
 - Passwords are scrambled and can NOT be read (not even by you). Reset them instead.
 - "Shut down site": everyone except you is sent to google.com.
-  Restarting the server (start.bat) brings the site back.
+  Restarting the server (Dusk Control.exe or scripts\start.bat) brings the site back.
 
 THE JSON FILE
-- accounts.json (next to server.js) holds every account. You can edit it with Notepad;
+- accounts.json (in the data folder, next to server.js) holds every account. You can edit it with Notepad;
   the server notices by itself. To change a password or add someone by hand, put
       "setPassword": "newpassword"
   on that account and save. The server turns it into a scrambled hash and deletes the line.

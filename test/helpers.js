@@ -17,16 +17,18 @@ const freePort = () => new Promise((ok) => { const s = net.createServer().listen
 export async function startSite(config = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'site-test-'));
   for (const f of ['server.js', 'package.json', 'lib', 'views', 'public', 'node_modules']) fs.cpSync(path.join(SRC, f), path.join(dir, f), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'data'));
   const port = await freePort(), salt = crypto.randomBytes(16), sessionSecret = crypto.randomBytes(32).toString('hex');
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ passwordSalt: salt.toString('hex'), passwordHash: crypto.scryptSync(INVITE, salt, 64).toString('hex'), sessionSecret, port, ...config }));
-  fs.writeFileSync(path.join(dir, 'accounts.json'), JSON.stringify({ accounts: Object.fromEntries(Object.entries(PASSWORDS).map(([n, pw]) => [n, { setPassword: pw, role: n === 'boss' ? 'admin' : 'user' }])) }));
+  fs.writeFileSync(path.join(dir, 'data', 'config.json'), JSON.stringify({ passwordSalt: salt.toString('hex'), passwordHash: crypto.scryptSync(INVITE, salt, 64).toString('hex'), sessionSecret, port, ...Object.fromEntries(Object.entries(config).map(([k, v]) => [k, typeof v === 'function' ? v(port) : v])) }));
+  fs.writeFileSync(path.join(dir, 'data', 'accounts.json'), JSON.stringify({ accounts: Object.fromEntries(Object.entries(PASSWORDS).map(([n, pw]) => [n, { setPassword: pw, role: n === 'boss' ? 'admin' : 'user' }])) }));
   let child = null, log = '';
   const env = { ...process.env }; delete env.PORT; delete env.UPSTREAM_PROXY;
 
   const site = {
     dir, port,
     file: (...p) => path.join(dir, ...p),
-    readJson: (name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')),
+    readJson: (name) => JSON.parse(fs.readFileSync(path.join(dir, 'data', name), 'utf8')),
+    dataFile: (name) => path.join(dir, 'data', name),
     async start() {
       log = '';
       child = spawn(process.execPath, ['server.js'], { cwd: dir, env });

@@ -59,7 +59,7 @@ fn u(v: &Value) -> u64 {
 }
 
 fn read_status(dir: &Path) -> Option<(Status, Duration)> {
-    let p = dir.join("status.json");
+    let p = crate::svc::data_path(dir, "status.json");
     let age = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok()).unwrap_or_default();
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok()?;
     let mut s = Status { t: v["t"].as_i64().unwrap_or(0), stopped: v["stopped"].as_bool().unwrap_or(false), ..Default::default() };
@@ -83,7 +83,7 @@ fn read_status(dir: &Path) -> Option<(Status, Duration)> {
 }
 
 fn read_history(dir: &Path) -> Option<BTreeMap<String, Hour>> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("traffic-history.json")).ok()?).ok()?;
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(crate::svc::data_path(dir, "traffic-history.json")).ok()?).ok()?;
     let mut out = BTreeMap::new();
     for (k, h) in v["hours"].as_object()? {
         let mut hr = Hour { req: u(&h["req"]), auth: u(&h["auth"]), anon: u(&h["anon"]), rl: u(&h["rl"]), s4: u(&h["s4"]), s5: u(&h["s5"]), uniq: u(&h["uniq"]), peak: u(&h["peak"]), ..Default::default() };
@@ -129,9 +129,12 @@ fn read_disk(dir: &Path) -> Disk {
         .iter()
         .map(|d| (d.to_string(), dir_size(&dir.join(d), 0)))
         .collect();
-    let data: u64 = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
-        .unwrap_or(0);
+    let json_bytes = |d: std::path::PathBuf| -> u64 {
+        std::fs::read_dir(d)
+            .map(|rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
+            .unwrap_or(0)
+    };
+    let data: u64 = json_bytes(dir.join("data")) + json_bytes(dir.to_path_buf());
     dirs.push(("data files".into(), data));
     let mut backups = Vec::new();
     if let Ok(rd) = std::fs::read_dir(dir.join("backups")) {

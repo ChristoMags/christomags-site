@@ -1,0 +1,32 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Loading…</title></head>
+<body style="margin:0;background:#0d1017;color:#e9ecf5;font:16px system-ui,sans-serif;display:grid;place-items:center;height:100vh;text-align:center"><div id="t">Loading your saved progress…</div>
+<script>
+{{@dbsync-core.js}}
+(function () {
+  var GAME = {{{gameJs}}}, MAIN = {{{mainJs}}} || location.origin, core = dbCore(GAME, {{{patJs}}}), t = document.getElementById('t'), done = false;
+  var NEXT = location.pathname + '?go=1';
+  function go() { if (done) return; done = true; location.replace(NEXT); }
+  if (window.parent === window) { go(); return; } // opened on its own, not in the site's game page
+  function ask() { parent.postMessage({ dusk: 'ready', game: GAME }, MAIN); }
+  var timer = setInterval(ask, 500); ask();
+  setTimeout(go, 20000); // never leave the player stuck here
+  async function apply(d) {
+    if (d.status !== 'ok' || !d.buf) return; // 'none' (no save yet), 'off' (saving not enabled) or an error: keep what this device has
+    var mk = core.getMark(), f = await core.fingerprint(), pull;
+    if (!f.meaningful) pull = true;           // nothing useful on this device
+    else if (mk.v === d.savedAt) pull = false; // already in step with the account
+    else if (mk.k === f.sig) pull = true;      // the account has newer progress and nothing here is unsaved
+    else pull = d.savedAt > f.newest;          // both changed: the newer one wins
+    if (!pull) return;
+    t.textContent = 'Restoring your saved progress…';
+    await core.restore(d.buf);
+    var g = await core.fingerprint(); core.setMark({ k: g.sig, v: d.savedAt });
+  }
+  window.addEventListener('message', async function (e) {
+    if (e.source !== parent || e.origin !== MAIN || !e.data || e.data.dusk !== 'blob') return;
+    clearInterval(timer);
+    try { await apply(e.data); } catch (err) { console.warn('could not restore your saved progress', err); }
+    go();
+  });
+})();
+</script></body></html>

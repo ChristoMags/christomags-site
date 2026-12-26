@@ -7,11 +7,12 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { Agent, ProxyAgent, request } from 'undici';
 import { send, redirect, json, readBody, esc, clean } from './lib/util.js';
 import * as telemetry from './lib/telemetry.js';
 import * as data from './lib/data.js';
-import { setBannerSource, setThemeSource, announcement, ICON_LINKS, loginPage, homePage, ytShell, gamesList, blockedPage, GAME_WRAP_CSS, accentOf, page as uiPage, privacyPage } from './lib/ui.js';
+import { setBannerSource, setThemeSource, setPanicSource, announcement, ICON_LINKS, loginPage, homePage, ytShell, gamesList, blockedPage, GAME_WRAP_CSS, accentOf, page as uiPage, privacyPage } from './lib/ui.js';
 import { chatHandle, gif as chatGif, sseCount, dropAll as chatDropAll, dropUser as chatDropUser, renameUser as chatRename, flush as chatFlush } from './lib/chat.js';
 import { adminHandle, state as adminState } from './lib/admin.js';
 import { meHandle, hooks as meHooks } from './lib/me.js';
@@ -22,15 +23,18 @@ import { playlistSection, playlistPage, watchExtras, favStar } from './lib/playl
 import { createStatus, validWebhook } from './lib/discord.js';
 import { saveHandle, fileHandle, FILE_GAMES, fileSavesBar, fileSavesScript, syncScript, GAME_SAVES, IDB_GAMES, renameSaves } from './lib/saves.js';
 import { idbSyncScript } from './lib/idbsync.js';
+import { DB_GAMES, dbLoaderPage, dbGameScript, dbWrapperScript } from './lib/dbsync.js';
 import { DIALOG_JS } from './lib/dialog.js';
+import { dataFile } from './lib/paths.js';
 import { noteError } from './lib/health.js';
 import * as backup from './lib/backup.js';
 import * as movies from './lib/movies.js';
-import { isPrivate, isVisitorHeader, siteAddresses, fromOwnPage } from './lib/guard.js';
+import { browsePage, startCode } from './lib/browse.js';
+import { isPrivate, isVisitorHeader, siteAddresses, fromOwnPage, guardedLookup, blockedSubrequest } from './lib/guard.js';
 
 // ---------- config ----------
 let cfg;
-try { cfg = JSON.parse(fs.readFileSync(new URL('./config.json', import.meta.url), 'utf8')); }
+try { cfg = JSON.parse(fs.readFileSync(dataFile('config.json'), 'utf8')); }
 catch { console.error('No config.json. Run:  npm run setup'); process.exit(1); }
 if (!cfg.passwordHash) { console.error('No password set. Run:  npm run setup'); process.exit(1); }
 
@@ -40,7 +44,7 @@ const HOST = cfg.host || '127.0.0.1';
 const UPSTREAM = process.env.UPSTREAM_PROXY || cfg.upstreamProxy || '';
 const dispatcher = UPSTREAM
   ? new ProxyAgent(UPSTREAM)
-  : new Agent({ connect: { timeout: 15000 } });
+  : new Agent({ connect: { timeout: 15000, ...(cfg.allowPrivateTargets ? {} : { lookup: guardedLookup }) } });
 const SESSION_MS = (cfg.sessionHours || 12) * 3600e3;
 let SPLIT;
 try { SPLIT = siteAddresses(cfg); } catch (e) { console.error(e.message); process.exit(1); }
@@ -51,7 +55,7 @@ const SHIM = PING_JS + '\n' + PAGE_SHIM; // ping popups also work on proxied pag
 const sign = (s) => crypto.createHmac('sha256', cfg.sessionSecret).update(s).digest('hex');
 // id -> {exp, user | null, guest, gname, ip}; only sessions we issued are valid (logout revokes).
 // Saved to sessions.json so a restart doesn't sign everyone out. A saved id is useless without the signed cookie (it needs sessionSecret).
-const SESS_FILE = new URL('./sessions.json', import.meta.url);
+const SESS_FILE = dataFile('sessions.json');
 let sessTimer = null;
 const saveSessions = () => { clearTimeout(sessTimer); sessTimer = setTimeout(flushSessions, 2000); };
 const flushSessions = () => { clearTimeout(sessTimer); try { fs.writeFileSync(SESS_FILE, JSON.stringify(Object.fromEntries(sessions), null, 2)); } catch {} };
@@ -74,8 +78,9 @@ function getSession(req) {
   const sess = sessions.get(id); return sess ? { id, sess } : null;
 }
 // the shared "invite" password from config.json (used for guests and for creating accounts)
-function checkPassword(pw) {
-  const h = crypto.scryptSync(String(pw), Buffer.from(cfg.passwordSalt, 'hex'), 64);
+const scryptAsync = promisify(crypto.scrypt); // not scryptSync: a wrong guess must not stop the whole site for the ~0.1 s it takes
+async function checkPassword(pw) {
+  const h = await scryptAsync(String(pw), Buffer.from(cfg.passwordSalt, 'hex'), 64);
   return crypto.timingSafeEqual(h, Buffer.from(cfg.passwordHash, 'hex'));
 }
 // real visitor address (behind the Cloudflare tunnel every request arrives from 127.0.0.1)
@@ -89,21 +94,23 @@ function realIp(req) {
 }
 const isHttps = (req) => req.headers['x-forwarded-proto'] === 'https' || /"scheme":"https"/.test(req.headers['cf-visitor'] || '');
 const fails = new Map(); // ip -> {n, until}
-const locked = (ip) => (fails.get(ip)?.until || 0) > Date.now();
+// limits are counted per network, not per address: one person owns a whole /64 of IPv6 addresses and could otherwise switch to a fresh one every try
+const netOf = (ip) => data.netKey(ip);
+const locked = (ip) => (fails.get(netOf(ip))?.until || 0) > Date.now();
 function noteFail(ip) {
-  const f = fails.get(ip) || { n: 0, until: 0 }; f.n++;
+  const k = netOf(ip), f = fails.get(k) || { n: 0, until: 0 }; f.n++; f.at = Date.now();
   if (f.n >= 5) { f.until = Date.now() + 15 * 60e3; f.n = 0; try { status.notice('🔒 Login lockout', `An address was locked out for 15 minutes after 5 wrong passwords or invite codes (${ip}). Unlock it from Admin > Health if it was a real person.`); } catch {} }
-  fails.set(ip, f);
+  fails.set(k, f);
 }
 const userFails = new Map(); // username -> {n, until}  (stops one account being guessed from many addresses)
 const userLocked = (u) => (userFails.get(u)?.until || 0) > Date.now();
-function noteUserFail(u) { const f = userFails.get(u) || { n: 0, until: 0 }; f.n++; if (f.n >= 10) { f.until = Date.now() + 15 * 60e3; f.n = 0; } userFails.set(u, f); }
+function noteUserFail(u) { const f = userFails.get(u) || { n: 0, until: 0 }; f.n++; f.at = Date.now(); if (f.n >= 10) { f.until = Date.now() + 15 * 60e3; f.n = 0; } userFails.set(u, f); }
 const signups = new Map(); // ip -> [timestamps]
 const homeTries = new Map(); // ip|browser -> timestamps of recent home-network auto sign-ins
 const hits = new Map(); // ip -> {w, a, u}   request-rate limit; signed-in and signed-out traffic are counted separately
 function rate(ip, authed) {
-  const now = Date.now(); let h = hits.get(ip);
-  if (!h || now - h.w > 60e3) { h = { w: now, a: 0, u: 0 }; hits.set(ip, h); }
+  const now = Date.now(), k = netOf(ip); let h = hits.get(k);
+  if (!h || now - h.w > 60e3) { h = { w: now, a: 0, u: 0 }; hits.set(k, h); }
   return authed ? ++h.a <= 3000 : ++h.u <= 90;
 }
 
@@ -134,16 +141,34 @@ function rw(val, base) {
   if (!val || /^(#|data:|javascript:|mailto:|tel:|blob:|about:)/i.test(val)) return val;
   try { return enc(new URL(val, base).href); } catch { return val; }
 }
+// The patterns below are written so that no part of the input is scanned again for every "<" or "url(" it contains:
+// a page made of thousands of unfinished tags used to freeze the whole site for minutes (each pattern was quadratic).
 function rewriteCss(css, base) {
   return css
-    .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (m, q, u) => `url(${q}${rw(u, base)}${q})`)
-    .replace(/@import\s+(['"])(.*?)\1/gi, (m, q, u) => `@import ${q}${rw(u, base)}${q}`);
+    .replace(/url\(\s{0,20}(?:"([^"]*)"|'([^']*)'|([^)'"(\s]*))\s{0,20}\)/gi, (m, a, b, c) => { const q = a !== undefined ? '"' : b !== undefined ? "'" : ''; return `url(${q}${rw(a ?? b ?? c, base)}${q})`; })
+    .replace(/@import\s{1,20}(?:"([^"]*)"|'([^']*)')/gi, (m, a, b) => { const q = a !== undefined ? '"' : "'"; return `@import ${q}${rw(a ?? b, base)}${q}`; });
+}
+function rewriteStyleBlocks(html, base) { // <style>...</style>, found with plain searches that only ever move forward
+  const open = /<style/gi, close = /<\/style>/gi; let out = '', pos = 0;
+  for (;;) {
+    open.lastIndex = pos; const o = open.exec(html); if (!o) break;
+    const gt = html.indexOf('>', o.index); if (gt < 0) break;
+    close.lastIndex = gt; const c = close.exec(html); if (!c) break;
+    out += html.slice(pos, gt + 1) + rewriteCss(html.slice(gt + 1, c.index), base); pos = c.index;
+  }
+  return out + html.slice(pos);
+}
+const MAX_PAGE = 8e6; // the most HTML or CSS the proxy will rewrite (bytes)
+async function pageText(body, max) {
+  const parts = []; let n = 0;
+  for await (const c of body) { n += c.length; if (n > max) { body.destroy(); throw new Error('That page is too large for the proxy'); } parts.push(c); }
+  return new TextDecoder().decode(Buffer.concat(parts));
 }
 function rewriteHtml(html, base, shim) {
   // <meta http-equiv="refresh" content="0; url=..."> would otherwise send the browser straight to the real site
-  html = html.replace(/<meta\b[^>]*>/gi, (tag) => /http-equiv\s*=\s*["']?refresh/i.test(tag)
+  html = html.replace(/<meta\b[^<>]{0,4000}>/gi, (tag) => /http-equiv\s*=\s*["']?refresh/i.test(tag)
     ? tag.replace(/(content\s*=\s*["'][^"']*?url\s*=\s*)([^"']+)/i, (m, a, u) => a + rw(u.trim().replace(/&amp;/g, '&'), base)) : tag);
-  html = html.replace(/<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*>/gi, '');
+  html = html.replace(/<meta[^<>]{0,4000}?http-equiv=["']?content-security-policy["']?[^<>]{0,4000}>/gi, '');
   html = html.replace(/\s(integrity|nonce)=("[^"]*"|'[^']*')/gi, '');
   html = html.replace(/(\s(?:href|src|action|poster|data-src|formaction)\s*=\s*)("([^"]*)"|'([^']*)')/gi,
     (m, pre, q, a, b) => { const v = a ?? b; const quote = q[0]; return `${pre}${quote}${rw(v.replace(/&amp;/g, '&'), base)}${quote}`; });
@@ -151,13 +176,20 @@ function rewriteHtml(html, base, shim) {
     const out = (a ?? b).split(',').map((c) => { const [u, ...r] = c.trim().split(/\s+/); return [rw(u, base), ...r].join(' '); }).join(', ');
     return `${pre}${q[0]}${out}${q[0]}`;
   });
-  html = html.replace(/<style([^>]*)>([\s\S]*?)<\/style>/gi, (m, a, css) => `<style${a}>${rewriteCss(css, base)}</style>`);
+  html = rewriteStyleBlocks(html, base);
   html = html.replace(/(\sstyle\s*=\s*)("([^"]*)"|'([^']*)')/gi, (m, pre, q, a, b) => `${pre}${q[0]}${rewriteCss(a ?? b, base)}${q[0]}`);
-  const inject = `<script>window.__PROXY_BASE=${JSON.stringify(base)};</script><script>${shim}</script>`;
-  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + inject) : inject + html;
+  const inject = `<script>window.__PROXY_BASE=${JSON.stringify(base)};window.__PROXY_MAIN=${JSON.stringify(SPLIT ? SPLIT.main : '')};</script><script>${shim}</script>`;
+  const head = /<head(?=[\s>])[^<>]{0,4000}>/i.exec(html);
+  return head ? html.slice(0, head.index + head[0].length) + inject + html.slice(head.index + head[0].length) : inject + html;
 }
 
 // ---------- helpers ----------
+const ICONS = { '/maxwell.gif': ['maxwell.gif', 'image/gif'], '/favicon.ico': ['favicon.ico', 'image/x-icon'], '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'], '/icon-192.png': ['icon-192.png', 'image/png'], '/icon-64.png': ['icon-64.png', 'image/png'] };
+const iconCache = new Map(); // the pictures are read from disk once (maxwell.gif alone is 800 KB)
+function iconFile(p) {
+  if (!iconCache.has(p)) { try { iconCache.set(p, { body: fs.readFileSync(new URL('./public/' + ICONS[p][0], import.meta.url)), type: ICONS[p][1] }); } catch { return null; } }
+  return iconCache.get(p);
+}
 const SKIP_REQ = new Set(['host', 'cookie', 'connection', 'content-length', 'accept-encoding', 'origin', 'referer', 'x-forwarded-for', 'transfer-encoding']);
 const SKIP_RES = new Set(['content-security-policy', 'content-security-policy-report-only', 'x-frame-options', 'strict-transport-security', 'content-encoding', 'content-length', 'transfer-encoding', 'connection', 'set-cookie', 'location', 'cache-control', 'report-to', 'nel',
   'clear-site-data', 'service-worker-allowed']); // clear-site-data would wipe the sign-in cookie of the whole domain
@@ -234,8 +266,7 @@ async function proxy(req, res, sid, target, id, ip) {
   const type = String(r.headers['content-type'] || '').toLowerCase();
   if (req.method === 'GET' && type.includes('text/html') && /^(document|iframe|frame)$/.test(req.headers['sec-fetch-dest'] || 'document')) { data.logAct(id.name, 'site', u.host + u.pathname, ip); if (!id.guest) ud.addHistory(id.name, u.href); }
   if (type.includes('text/html') || type.includes('text/css')) {
-    const text = await r.body.text();
-    const m = /charset=([^;]+)/.exec(type); // we decode as utf-8; strip declared charset
+    let text; try { text = await pageText(r.body, MAX_PAGE); } catch (e) { return send(res, 502, `<h3>Could not open page</h3><p>${esc(e.message)}</p><a href="/">Back</a>`); }
     const result = type.includes('html') ? rewriteHtml(text, u.href, SPLIT && req.headers.host === SPLIT.contentHost ? PAGE_SHIM : SHIM) : rewriteCss(text, u.href);
     out['content-type'] = (type.includes('html') ? 'text/html' : 'text/css') + '; charset=utf-8';
     res.writeHead(r.statusCode, out); return res.end(result);
@@ -249,7 +280,7 @@ async function proxy(req, res, sid, target, id, ip) {
 
 // ---------- YouTube (via yt-dlp) ----------
 const YTDLP = cfg.ytdlpPath || 'yt-dlp';
-const ytCache = new Map(); // id -> {url,title,exp}
+const ytCache = new Map(), ytPending = new Map(); // id -> {url,title,exp}; ytPending: lookups under way (a second request for the same video waits for the first)
 let ytBusy = 0;
 const ytRun = (args) => {
   if (ytBusy >= 3) return Promise.reject(new Error('The server is busy loading other videos. Try again in a minute.'));
@@ -264,14 +295,15 @@ const ytRun = (args) => {
 };
 const ytId = (t) => { const m = /(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/.exec(t) || /^([\w-]{11})$/.exec(t); return m && m[1]; };
 async function ytInfo(vid) {
-  let c = ytCache.get(vid);
-  if (!c || c.exp < Date.now()) {
+  const c = ytCache.get(vid);
+  if (c && c.exp >= Date.now()) return c;
+  if (!ytPending.has(vid)) ytPending.set(vid, (async () => {
     const info = JSON.parse(await ytRun(['-J', '--no-playlist', '--no-warnings', '-f', 'best[ext=mp4][height<=720]/best[ext=mp4]/best', 'https://www.youtube.com/watch?v=' + vid]));
-    c = { url: info.url, title: info.title || vid, exp: Date.now() + 30 * 60e3 };
-    if (!c.url) throw new Error('No playable format found');
-    ytCache.set(vid, c);
-  }
-  return c;
+    const n = { url: info.url, title: info.title || vid, exp: Date.now() + 30 * 60e3 };
+    if (!n.url) throw new Error('No playable format found');
+    ytCache.set(vid, n); return n;
+  })().finally(() => ytPending.delete(vid)));
+  return ytPending.get(vid);
 }
 const ytMeter = (id) => { const st = data.ytStatus(id); return st.limit === null ? 'Unlimited videos' : `${st.used} / ${st.limit} videos today`; };
 
@@ -390,7 +422,12 @@ async function ytHandle(req, res, url, id, ip) {
 const PAGE_LABELS = { '/': 'Home', '/games': 'Games list', '/chat': 'Chat', '/people': 'People', '/notes': 'Notes', '/profile': 'Profile', '/yt': 'YouTube', '/admin': 'Admin panel' };
 const GAMES_DIR = new URL('./games/', import.meta.url);
 const GAME_TITLES = { 'terraria': 'Terraria', 'animal-crossing': 'Animal Crossing', 'cup-head': 'Cuphead', 'pikuniku': 'Pikuniku', 'deltarune-fixed': 'Deltarune', 'bloons-td-6': 'Bloons TD 6', 'the-stanley-parable-ultra-deluxe': 'The Stanley Parable: Ultra Deluxe', 'minecraft-story-mode': 'Minecraft: Story Mode', 'geometry-dash-webport': 'Geometry Dash', 'minecraft-rust-edition': 'Minecraft: Rust Edition', 'drift-boss': 'Drift Boss', 'r74n': 'R74n (Sandboxels and more)', 'eaglercraft-26-3': 'Eaglercraft 26.3', 'eaglercraft-1-12-wasm': 'Eaglercraft 1.12.2 (WASM)' };
+let gamesCache = { t: 0, v: [] }; // every file of a folder game asks "which games are there?": answer from memory for a few seconds
 function listGames() {
+  if (Date.now() - gamesCache.t < 3000) return gamesCache.v;
+  const v = scanGames(); gamesCache = { t: Date.now(), v }; return v;
+}
+function scanGames() {
   let ents = []; try { ents = fs.readdirSync(GAMES_DIR, { withFileTypes: true }); } catch {}
   const out = [];
   for (const e of ents) {
@@ -435,13 +472,13 @@ function gamesHandle(req, res, url, id, ip) {
   title2: g.title,
   saveFilesButton: FILE_GAMES.has(g.id) ? fileSavesBar : '',
   saveStatus: GAME_SAVES[g.id] ? '<span id="svm" style="color:#8b93a8;font-size:13px"></span><button id="sv" type="button" title="Upload your progress to your account now"><i class="ph ph-floppy-disk"></i> Save</button>' : '',
-  frameAttr: IDB_GAMES.has(g.id) ? 'data-src' : 'src',
+  frameAttr: IDB_GAMES.has(g.id) || DB_GAMES[g.id] ? 'data-src' : 'src',
   gameUrl: g.link ? esc(enc(g.link)) : '/games/raw/' + encodeURIComponent(g.id) + (g.folder ? '/' : ''),
   pingScript: PING_JS,
   playtimeScript: id.guest ? '' : `<script>(function(){var u='/games/ping?g='+encodeURIComponent(${JSON.stringify(g.id)});function p(){if(!document.hidden)fetch(u,{method:'POST'}).catch(function(){})}p();setInterval(p,30000)})()</script>`,
   saveFilesScript: FILE_GAMES.has(g.id) ? fileSavesScript(g.id) : '',
-  syncScript: IDB_GAMES.has(g.id) ? idbSyncScript(g.id) : '',
-  saveButtonScript: GAME_SAVES[g.id] ? `<script>(function(){var b=document.getElementById('sv'),m=document.getElementById('svm'),M={saved:'Saved to your account ✓',nochange:'Already up to date ✓',empty:'Nothing to save yet — save in the game first',off:'Saving is not turned on for your account',busy:'Still saving…',error:'Could not save — try again',unavailable:'Game is still loading'};
+  syncScript: IDB_GAMES.has(g.id) ? idbSyncScript(g.id) : DB_GAMES[g.id] ? dbWrapperScript(g.id, SPLIT ? SPLIT.content : '') : '',
+  saveButtonScript: GAME_SAVES[g.id] ? `<script>(function(){var b=document.getElementById('sv'),m=document.getElementById('svm'),M={saved:'Saved to your account ✓',nochange:'Already up to date ✓',empty:'Nothing to save yet — save in the game first',off:'Saving is not turned on for your account',busy:'Still saving…',error:'Could not save — try again',unavailable:'Game is still loading',toobig:'Your save is too big to upload (over 90 MB)'};
 b.onclick=async function(){b.disabled=true;m.textContent='Saving…';var r;try{var w=document.getElementById('g').contentWindow,f=window.__idbPush||(w&&w.__syncPush);r=f?await f():'unavailable'}catch(e){r='error'}m.textContent=M[r]||'';b.disabled=false;clearTimeout(b.t);b.t=setTimeout(function(){m.textContent=''},6000)}})()</script>` : ''
 }));
     }
@@ -460,6 +497,14 @@ b.onclick=async function(){b.disabled=true;m.textContent='Saving…';var r;try{v
     if (m[3]) return send(res, 404, 'Not found');
     const file = new URL(g.file, GAMES_DIR);
     let st; try { st = fs.statSync(file); } catch { return send(res, 404, 'Game file missing'); }
+    if (DB_GAMES[g.id]) { // browser-database saves: first a page that restores your saved copy, then the game with the sync script added
+      let html; try { html = fs.readFileSync(file, 'utf8'); } catch { return send(res, 404, 'Game file missing'); }
+      const hdr = { 'cache-control': 'private, no-cache', 'referrer-policy': 'no-referrer' };
+      if (!url.searchParams.has('go')) return send(res, 200, dbLoaderPage(g.id, SPLIT ? SPLIT.main : ''), 'text/html; charset=utf-8', hdr);
+      const inj = dbGameScript(g.id, SPLIT ? SPLIT.main : '');
+      html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m0) => m0 + inj) : inj + html;
+      return send(res, 200, html, 'text/html; charset=utf-8', hdr);
+    }
     if (GAME_SAVES[g.id] && !IDB_GAMES.has(g.id)) { // games with account saves: add the save-sync script to the page
       let html; try { html = fs.readFileSync(file, 'utf8'); } catch { return send(res, 404, 'Game file missing'); }
       const sync = syncScript(g.id);
@@ -486,29 +531,29 @@ async function handleLogin(req, res, ip, joinCode = '') {
   const f = new URLSearchParams((await readBody(req, 5000)).toString());
   const mode = f.get('mode') || 'in';
   const done = (info) => {
-    fails.delete(ip);
+    fails.delete(netOf(ip));
     return redirect(res, '/', { 'set-cookie': sessCookie(req, { ...info, ip, dev: ud.device(req.headers['user-agent']), at: Date.now() }) });
   };
   if (mode === 'guest') {
     if (!S.allowGuests) return show(403, 'Guest access is turned off.', 'in');
     if (data.guestBlockOf(ip)) return show(403, 'Guest access is blocked for your connection.', 'in');
-    if (!checkPassword(f.get('invite') || '')) { noteFail(ip); return show(401, 'Wrong invite password.', 'guest'); }
+    if (!(await checkPassword(f.get('invite') || ''))) { noteFail(ip); return show(401, 'Wrong invite password.', 'guest'); }
     const gname = 'guest-' + (1000 + Math.floor(Math.random() * 9000));
     data.logAct(gname, 'login', 'guest signed in', ip);
     return done({ user: null, guest: true, gname });
   }
   if (mode === 'up') {
     if (!S.allowSignup) return show(403, 'New accounts are turned off.', 'in');
-    const now = Date.now(), list = (signups.get(ip) || []).filter((t) => now - t < 3600e3);
+    const now = Date.now(), list = (signups.get(netOf(ip)) || []).filter((t) => now - t < 3600e3);
     if (list.length >= 5) return show(429, 'Too many accounts from this network. Try later.', 'up');
     const inviteIn = f.get('invite') || '';
     let code = null;   // an invite code (works for a set number of people) can be used instead of the shared invite password
-    if (!checkPassword(inviteIn)) { code = extras.consumeInvite(inviteIn); if (!code) { noteFail(ip); return show(401, 'Wrong invite password or code.', 'up'); } }
+    if (!(await checkPassword(inviteIn))) { code = extras.consumeInvite(inviteIn); if (!code) { noteFail(ip); return show(401, 'Wrong invite password or code.', 'up'); } }
     const needsApproval = S.requireApproval === true && !code;   // a personal invite code counts as approval
     const r = await data.createUser(f.get('username'), f.get('password'), { pending: needsApproval, via: code ? 'invite code' + (code.label ? ' (' + code.label + ')' : '') : '' });
     if (r.error) { if (code) extras.refundInvite(code.id); return show(400, r.error, 'up'); }
     if (code) extras.noteInviteUser(code.id, r.user.name);
-    list.push(now); signups.set(ip, list);
+    list.push(now); signups.set(netOf(ip), list);
     if (needsApproval) {
       alertDiscord('🕒 Account waiting for approval', `${r.user.display || r.user.name} signed up and needs your approval (Admin → Waiting for approval).`);
       data.logAct(r.user.name, 'login', 'signed up, waiting for approval', ip);
@@ -546,13 +591,15 @@ adminState.renameSessions = (a, b) => { for (const x of sessions.values()) if (!
 adminState.renamed = (a, b, disp) => { chatRename(a, b, disp); if (a !== b) ud.rename(a, b); };
 adminState.setInvite = (pw) => { // change the shared invite password (config.json)
   const salt = crypto.randomBytes(16); cfg.passwordSalt = salt.toString('hex'); cfg.passwordHash = crypto.scryptSync(String(pw), salt, 64).toString('hex');
-  fs.writeFileSync(new URL('./config.json', import.meta.url), JSON.stringify(cfg, null, 2));
+  fs.writeFileSync(dataFile('config.json'), JSON.stringify(cfg, null, 2));
 };
 adminState.dropSse = (name) => chatDropUser(name);
 adminState.dropNonAdmin = () => chatDropAll((c) => c.admin);
 setInterval(() => {
   const now = Date.now();
   for (const [k, h] of hits) if (now - h.w > 120e3) hits.delete(k);
+  for (const m of [fails, userFails]) for (const [k, f] of m) if (f.until < now && now - (f.at || 0) > 15 * 60e3) m.delete(k); // forget old wrong guesses
+  for (const [k, l] of signups) if (!l.some((t) => now - t < 3600e3)) signups.delete(k);
   for (const [k, s] of sessions) if (s.exp < now) { sessions.delete(k); jars.delete(k); }
 }, 300e3).unref();
 
@@ -561,6 +608,7 @@ process.on('uncaughtException', (e) => console.error('uncaught:', e.stack || e.m
 process.on('unhandledRejection', (e) => console.error('unhandled rejection:', e && (e.stack || e.message) || e));
 setBannerSource(() => data.settings().announcement);
 setThemeSource((name) => ud.themeOf(name));
+setPanicSource((id) => ({ ...(id.guest ? ud.DEFAULT_PANIC : ud.get(id.name).panic), content: SPLIT ? SPLIT.content : '' }));
 const status = createStatus({
   getUrl: () => cfg.discordWebhook, getPublicUrl: () => cfg.publicUrl, isShutdown: () => adminState.shutdown,
   counts: () => { const now = Date.now(); let accounts = 0, guests = 0; for (const p of data.presence.values()) if (now - (p.seen || 0) < 90e3) p.guest ? guests++ : accounts++; return { accounts, guests }; },
@@ -575,8 +623,8 @@ adminState.sendSummary = async () => { const ok = await status.summary(dayStats(
 // once a day, around the hour in config.json "summaryHour" (default 21 = 9pm server time; set to -1 to turn the daily message off)
 setInterval(() => { const h = cfg.summaryHour ?? 21; if (h < 0 || new Date().getHours() < h || ud.getMeta('lastSummary') === new Date().toDateString() || !validWebhook(cfg.discordWebhook)) return; adminState.sendSummary(); }, 60e3).unref();
 adminState.statusChanged = (shut) => status.changed(shut);
-adminState.setWebhook = (url) => { if (url) cfg.discordWebhook = url; else delete cfg.discordWebhook; fs.writeFileSync(new URL('./config.json', import.meta.url), JSON.stringify(cfg, null, 2)); };
-adminState.setKlipy = (k) => { if (k) cfg.klipyKey = k; else delete cfg.klipyKey; fs.writeFileSync(new URL('./config.json', import.meta.url), JSON.stringify(cfg, null, 2)); };
+adminState.setWebhook = (url) => { if (url) cfg.discordWebhook = url; else delete cfg.discordWebhook; fs.writeFileSync(dataFile('config.json'), JSON.stringify(cfg, null, 2)); };
+adminState.setKlipy = (k) => { if (k) cfg.klipyKey = k; else delete cfg.klipyKey; fs.writeFileSync(dataFile('config.json'), JSON.stringify(cfg, null, 2)); };
 adminState.klipySet = () => !!cfg.klipyKey;
 chatGif.key = () => cfg.klipyKey || '';
 adminState.testWebhook = () => status.test();
@@ -584,7 +632,7 @@ adminState.webhookSet = () => validWebhook(cfg.discordWebhook);
 let stopping = false;
 const bye = async (code = 0) => { if (stopping) return; stopping = true; movies.stop(); try { chatFlush(); data.flushAll(); ud.flush(); extras.flush(); flushSessions(); telemetry.stop(); } catch {} try { await status.stop(); } catch {} process.exit(code); };
 process.on('SIGINT', () => bye()); process.on('SIGTERM', () => bye());
-// "Reload site" in the admin panel: exit with code 75, which run-server.bat treats as "start again"
+// "Reload site" in the admin panel: exit with code 75, which scripts/run-server.bat treats as "start again"
 const startedAt = Date.now();
 adminState.flush = () => { chatFlush(); data.flushAll(); ud.flush(); extras.flush(); };
 adminState.info = () => { const now = Date.now(); let accounts = 0, guests = 0; for (const p of data.presence.values()) if (now - (p.seen || 0) < 90e3) p.guest ? guests++ : accounts++;
@@ -624,8 +672,7 @@ http.createServer(async (req, res) => {
       if (!local || url.searchParams.get('k') !== key) return send(res, 404, 'Not found', 'text/plain');
       send(res, 200, 'stopping', 'text/plain'); setTimeout(() => bye(76), 100); return;
     }
-    const ICONS = { '/maxwell.gif': ['maxwell.gif', 'image/gif'], '/favicon.ico': ['favicon.ico', 'image/x-icon'], '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'], '/icon-192.png': ['icon-192.png', 'image/png'], '/icon-64.png': ['icon-64.png', 'image/png'] };
-    if (ICONS[url.pathname]) { try { return send(res, 200, fs.readFileSync(new URL('./public/' + ICONS[url.pathname][0], import.meta.url)), ICONS[url.pathname][1], { 'cache-control': 'public, max-age=86400' }); } catch { return send(res, 404, 'Not found', 'text/plain'); } }
+    if (ICONS[url.pathname]) { const ic = iconFile(url.pathname); return ic ? send(res, 200, ic.body, ic.type, { 'cache-control': 'public, max-age=86400' }) : send(res, 404, 'Not found', 'text/plain'); }
     if (url.pathname === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n', 'text/plain');
     if (adminState.shutdown && !(id && id.admin)) return redirect(res, 'https://www.google.com/');
 
@@ -634,12 +681,14 @@ http.createServer(async (req, res) => {
       if (!id) return send(res, 403, `<h3>Sign in first</h3><p><a href="${esc(SPLIT.main + req.url)}">Continue on the main site</a></p>`);
     } else if (req.method !== 'GET' && req.method !== 'HEAD' && !url.pathname.startsWith(P) && !fromOwnPage(req.headers)) {
       return send(res, 403, 'This request did not come from a page of this site.', 'text/plain'); // e.g. a proxied page posting to the admin panel
+    } else if (blockedSubrequest(req.headers)) {
+      return send(res, 403, 'This address cannot be loaded from another page.', 'text/plain'); // e.g. a proxied page using <img src> to count YouTube videos
     }
 
     if (!onContent && url.pathname === '/privacy') return send(res, 200, privacyPage());
     if (!onContent && url.pathname === '/join') { // invite link: opens the sign-up form with the code filled in
       if (id) return redirect(res, '/');
-      const c = String(url.searchParams.get('c') || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 12);
+      const c = String(url.searchParams.get('c') || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 24);
       return send(res, 200, loginPage('', 'up', data.settings(), c, siteOrigin(req)));
     }
     if (!onContent && url.pathname === '/login') { if (id && req.method !== 'POST') return redirect(res, '/'); return await handleLogin(req, res, ip); }
@@ -649,7 +698,7 @@ http.createServer(async (req, res) => {
       const home = ht.length >= 2 ? null : data.homeAccountFor(ip);
       if (home) { ht.push(Date.now()); homeTries.set(hk, ht); if (homeTries.size > 500) homeTries.clear(); }
       if (home) ud.recordLogin(home, ip, req.headers['user-agent'], 'home network');
-      if (home) return redirect(res, req.url, { 'set-cookie': [sessCookie(req, { user: home, ip, dev: ud.device(req.headers['user-agent']), at: Date.now() }), 'hl=1; HttpOnly; SameSite=Strict; Path=/; Max-Age=5'] });
+      if (home) return redirect(res, /^\/(?![\/\\])/.test(req.url) ? req.url : '/', { 'set-cookie': [sessCookie(req, { user: home, ip, dev: ud.device(req.headers['user-agent']), at: Date.now() }), 'hl=1; HttpOnly; SameSite=Strict; Path=/; Max-Age=5'] });
     }
     if (!id) return redirect(res, '/login');
     { const pr = data.presence.get(id.name), dt = Date.now() - (pr?.seen || 0); if (!id.guest && dt > 0 && dt < 90e3) ud.bumpStat(id.name, 'ms', Math.min(dt, 60e3)); }
@@ -666,7 +715,7 @@ http.createServer(async (req, res) => {
     const sid = ss.id, path0 = url.pathname;
 
     if (onContent) { // only the routes below: /go, /games/raw/ and the proxy
-      if (path0 === '/go') { /* the search bar on proxied pages */ }
+      if (path0 === '/go') return redirect(res, SPLIT.main + req.url); // searches start from the main address (the Browse page)
       else if (path0.startsWith('/games/raw/')) { if (!need('games')) return; return gamesHandle(req, res, url, id, ip); }
       else return proxyRoutes();
     } else if (split && (path0.startsWith(P) || path0.startsWith('/games/raw/'))) {
@@ -698,8 +747,9 @@ http.createServer(async (req, res) => {
       const isUrl = /^[a-z]+:\/\//i.test(t) || /^[\w.-]+\.\w{2,}(\/|$|:)/.test(t);
       if (!isUrl) data.logAct(id.name, 'search', t, ip);
       if (!/^[a-z]+:\/\//i.test(t)) t = isUrl ? 'https://' + t : 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(t);
-      return redirect(res, enc(t));
+      return redirect(res, '/browse?s=' + startCode(t, sid)); // the address never appears in the browser's history: the page opens inside /browse
     }
+    if (path0 === '/browse') { if (!need('proxy') || sharedOriginBlocked(res, id, !SPLIT)) return; return send(res, 200, browsePage(id, url.searchParams.get('s') || '', sid, SPLIT ? SPLIT.content : '')); }
     if (path0.startsWith('/api/savefile/')) {
       if (!data.access(id, 'games').ok || !data.access(id, 'saves').ok) return json(res, { error: 'Game saving is not enabled for your account.' }, 403);
       return await fileHandle(req, res, url, id);
@@ -716,6 +766,8 @@ http.createServer(async (req, res) => {
     return proxyRoutes();
 
     async function proxyRoutes() {
+      // A proxied page opened on its own (typed in, or clicked in the browser's history) would put the site's address in that history: only the Browse page's frame may show one.
+      if (req.headers['sec-fetch-dest'] === 'document') return send(res, 403, `<h3>Open pages from the Browse page</h3><p><a href="${esc(SPLIT ? SPLIT.main : '')}/browse">Go to Browse</a></p>`);
       // pages loaded through the proxy sometimes ask for files relative to themselves; resolve those against the page's own address
       const refBase = (() => { const m = /\/p\/([^?#]+)/.exec(req.headers.referer || ''); try { return m ? decodeURIComponent(m[1]) : null; } catch { return null; } })();
       let target;

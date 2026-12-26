@@ -17,4 +17,5 @@ CLAUDE.md
 
 # desktop control app build output
 control/target/
+data/
 *.exe
