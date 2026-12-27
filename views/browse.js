@@ -19,7 +19,7 @@ var n=document.createElement('button');n.className='btn sec sm bnew';n.type='but
 // ---- favorites bar and the star ----
 var norm=function(u){try{return new URL(u).href}catch(e){return u}};
 function isFav(u){u=norm(u);return FAVS.some(function(f){return f.url===u})}
-function star(){if(!C.save)return;STAR.hidden=false;var f=cur&&cur.url&&isFav(cur.url);STAR.innerHTML='<i class="ph'+(f?'-fill':'')+' ph-star"></i>';STAR.title=f?'Remove from favorites':'Add to favorites';STAR.disabled=!(cur&&cur.url);
+function star(){if(!C.save)return;STAR.hidden=false;var f=cur&&cur.url&&isFav(cur.url);STAR.innerHTML='<i class="ph ph-star'+(f?'-fill':'')+'"></i>';STAR.title=f?'Remove from favorites':'Add to favorites';STAR.disabled=!(cur&&cur.url);
 M.textContent='';M.hidden=!FAVS.length;FAVS.forEach(function(f){var b=document.createElement('button');b.type='button';b.className='btn sec sm';b.textContent=f.name;b.title=f.url;b.onclick=function(){load(cur||addTab(''),f.url)};M.appendChild(b)})}
 function api(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json()})}
 STAR.onclick=function(){if(!cur||!cur.url)return;var u=norm(cur.url);if(isFav(u))api('/api/me/unfav',{url:u}).then(function(){FAVS=FAVS.filter(function(f){return f.url!==u});star()});
