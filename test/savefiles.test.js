@@ -6,7 +6,7 @@ import { startSite } from './helpers.js';
 
 let site, boss, kid, pal;
 const allow = async (who) => assert.equal((await boss.post('/admin/api/update', { username: who, patch: { perms: { saves: true } } })).status, 200); // "Game saves" is off for new accounts
-const GAMES = ['stardew-valley', 'animal-crossing', 'deltarune-fixed'];
+const GAMES = ['stardew-valley', 'animal-crossing', 'deltarune-fixed', 'ting-wd', 'papersplease'];
 before(async () => {
   site = await startSite();
   boss = await site.signIn('boss'); kid = await site.signIn('kid'); pal = await site.signIn('pal');

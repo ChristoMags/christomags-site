@@ -12,7 +12,7 @@ import { Agent, ProxyAgent, request } from 'undici';
 import { send, redirect, json, readBody, esc, clean } from './lib/util.js';
 import * as telemetry from './lib/telemetry.js';
 import * as data from './lib/data.js';
-import { setBannerSource, setThemeSource, setPanicSource, announcement, ICON_LINKS, loginPage, homePage, ytShell, gamesList, blockedPage, GAME_WRAP_CSS, accentOf, page as uiPage, privacyPage } from './lib/ui.js';
+import { setBannerSource, setThemeSource, setPanicSource, announcement, ICON_LINKS, loginPage, homePage, ytShell, gamesList, blockedPage, GAME_WRAP_CSS, accentOf, page as uiPage, privacyPage, hideKeyJs } from './lib/ui.js';
 import { chatHandle, gif as chatGif, sseCount, dropAll as chatDropAll, dropUser as chatDropUser, renameUser as chatRename, flush as chatFlush } from './lib/chat.js';
 import { adminHandle, state as adminState } from './lib/admin.js';
 import { meHandle, hooks as meHooks } from './lib/me.js';
@@ -421,7 +421,7 @@ async function ytHandle(req, res, url, id, ip) {
 // ---------- Games (every .html file in ./games is listed automatically) ----------
 const PAGE_LABELS = { '/': 'Home', '/games': 'Games list', '/chat': 'Chat', '/people': 'People', '/notes': 'Notes', '/profile': 'Profile', '/yt': 'YouTube', '/admin': 'Admin panel' };
 const GAMES_DIR = new URL('./games/', import.meta.url);
-const GAME_TITLES = { 'terraria': 'Terraria', 'animal-crossing': 'Animal Crossing', 'cup-head': 'Cuphead', 'pikuniku': 'Pikuniku', 'deltarune-fixed': 'Deltarune', 'bloons-td-6': 'Bloons TD 6', 'the-stanley-parable-ultra-deluxe': 'The Stanley Parable: Ultra Deluxe', 'minecraft-story-mode': 'Minecraft: Story Mode', 'geometry-dash-webport': 'Geometry Dash', 'minecraft-rust-edition': 'Minecraft: Rust Edition', 'drift-boss': 'Drift Boss', 'r74n': 'R74n (Sandboxels and more)', 'eaglercraft-26-3': 'Eaglercraft 26.3', 'eaglercraft-1-12-wasm': 'Eaglercraft 1.12.2 (WASM)' };
+const GAME_TITLES = { 'ting-wd': 'There Is No Game: Wrong Dimension', 'papersplease': 'Papers, Please', 'tetris': 'Tetris', 'terraria': 'Terraria', 'animal-crossing': 'Animal Crossing', 'cup-head': 'Cuphead', 'pikuniku': 'Pikuniku', 'deltarune-fixed': 'Deltarune', 'bloons-td-6': 'Bloons TD 6', 'the-stanley-parable-ultra-deluxe': 'The Stanley Parable: Ultra Deluxe', 'minecraft-story-mode': 'Minecraft: Story Mode', 'geometry-dash-webport': 'Geometry Dash', 'minecraft-rust-edition': 'Minecraft: Rust Edition', 'drift-boss': 'Drift Boss', 'r74n': 'R74n (Sandboxels and more)', 'eaglercraft-26-3': 'Eaglercraft 26.3', 'eaglercraft-1-12-wasm': 'Eaglercraft 1.12.2 (WASM)' };
 let gamesCache = { t: 0, v: [] }; // every file of a folder game asks "which games are there?": answer from memory for a few seconds
 function listGames() {
   if (Date.now() - gamesCache.t < 3000) return gamesCache.v;
@@ -454,8 +454,7 @@ function gamesHandle(req, res, url, id, ip) {
     }
     return json(res, { ok: true });
   }
-  const m = /^\/games\/(play|raw)\/([^/]+)(\/.*)?$/.exec(url.pathname);
-  if (m && m[1] === 'play' && m[3]) return send(res, 404, 'Not found');
+  const m = /^\/games\/(play|raw)\/([^/]+)(\/.*)?$/.exec(url.pathname);  if (m && m[1] === 'play' && m[3]) return send(res, 404, 'Not found');
   if (m) {
     let gid; try { gid = decodeURIComponent(m[2]); } catch { return send(res, 400, 'Bad name'); }
     const g = listGames().find((x) => x.id === gid);
@@ -475,6 +474,7 @@ function gamesHandle(req, res, url, id, ip) {
   frameAttr: IDB_GAMES.has(g.id) || DB_GAMES[g.id] ? 'data-src' : 'src',
   gameUrl: g.link ? esc(enc(g.link)) : '/games/raw/' + encodeURIComponent(g.id) + (g.folder ? '/' : ''),
   pingScript: PING_JS,
+  hideKey: hideKeyJs(id),
   playtimeScript: id.guest ? '' : `<script>(function(){var u='/games/ping?g='+encodeURIComponent(${JSON.stringify(g.id)});function p(){if(!document.hidden)fetch(u,{method:'POST'}).catch(function(){})}p();setInterval(p,30000)})()</script>`,
   saveFilesScript: FILE_GAMES.has(g.id) ? fileSavesScript(g.id) : '',
   syncScript: IDB_GAMES.has(g.id) ? idbSyncScript(g.id) : DB_GAMES[g.id] ? dbWrapperScript(g.id, SPLIT ? SPLIT.content : '') : '',
@@ -491,6 +491,7 @@ b.onclick=async function(){b.disabled=true;m.textContent='Saving…';var r;try{v
       const full = path.resolve(base, '.' + rel);
       if (full !== base && !full.startsWith(base + path.sep)) return send(res, 403, 'Forbidden');
       let st2; try { st2 = fs.statSync(full); if (!st2.isFile()) throw 0; } catch { return send(res, 404, 'Not found'); }
+      if (/\.html?$/i.test(full)) return sendGameHtml(req, res, full, st2, 'text/html; charset=utf-8');
       res.writeHead(200, { 'content-type': MIME[path.extname(full).slice(1).toLowerCase()] || 'application/octet-stream', 'content-length': st2.size, 'cache-control': 'private, max-age=86400', 'referrer-policy': 'no-referrer' });
       return fs.createReadStream(full).on('error', () => res.destroy()).pipe(res);
     }
@@ -501,24 +502,36 @@ b.onclick=async function(){b.disabled=true;m.textContent='Saving…';var r;try{v
       let html; try { html = fs.readFileSync(file, 'utf8'); } catch { return send(res, 404, 'Game file missing'); }
       const hdr = { 'cache-control': 'private, no-cache', 'referrer-policy': 'no-referrer' };
       if (!url.searchParams.has('go')) return send(res, 200, dbLoaderPage(g.id, SPLIT ? SPLIT.main : ''), 'text/html; charset=utf-8', hdr);
-      const inj = dbGameScript(g.id, SPLIT ? SPLIT.main : '');
+      const inj = dbGameScript(g.id, SPLIT ? SPLIT.main : '') + gameHotkeyJs();
       html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m0) => m0 + inj) : inj + html;
       return send(res, 200, html, 'text/html; charset=utf-8', hdr);
     }
     if (GAME_SAVES[g.id] && !IDB_GAMES.has(g.id)) { // games with account saves: add the save-sync script to the page
       let html; try { html = fs.readFileSync(file, 'utf8'); } catch { return send(res, 404, 'Game file missing'); }
-      const sync = syncScript(g.id);
+      const sync = syncScript(g.id) + gameHotkeyJs();
       html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m0) => m0 + sync) : sync + html;
       return send(res, 200, html, 'text/html; charset=utf-8', { 'cache-control': 'private, no-cache', 'referrer-policy': 'no-referrer' });
     }
-    // always revalidate (so edited games show up), but send 304 when unchanged so big files aren't re-downloaded
-    const ims = Date.parse(req.headers['if-modified-since'] || '');
-    if (ims && Math.floor(st.mtimeMs / 1000) <= Math.floor(ims / 1000)) { res.writeHead(304, { 'cache-control': 'private, no-cache' }); return res.end(); }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': st.size, 'cache-control': 'private, no-cache', 'last-modified': st.mtime.toUTCString(), 'referrer-policy': 'no-referrer' });
-    return fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    return sendGameHtml(req, res, file, st, 'text/html; charset=utf-8'); // always revalidated (so edited games show up), with a 304 when unchanged so big files aren't re-downloaded
   }
   if (url.pathname !== '/games') return send(res, 404, 'Not found');
   send(res, 200, gamesList(id, listGames(), id.guest ? null : ud.get(id.name), id.guest ? [] : extras.requestsOf(id.name)));
+}
+
+// A game page runs inside the wrapper page, so keys pressed in it never reach the wrapper: this small script passes up the one hide-key combination.
+const GAME_BOOT = Date.now();
+const gameHotkeyJs = () => '<script>' + view('game-hotkey.js', { mainJs: JSON.stringify(SPLIT ? SPLIT.main : '') }) + '</script>';
+// Sends an HTML game file with that script added right after <head>, without reading the whole (possibly huge) file into memory.
+function sendGameHtml(req, res, file, st, type) {
+  const lm = Math.max(st.mtimeMs, GAME_BOOT), ims = Date.parse(req.headers['if-modified-since'] || ''); // a copy cached before this script existed is never reused
+  const hdr = { 'cache-control': 'private, no-cache', 'last-modified': new Date(lm).toUTCString(), 'referrer-policy': 'no-referrer' };
+  if (ims && Math.floor(lm / 1000) <= Math.floor(ims / 1000)) { res.writeHead(304, hdr); return res.end(); }
+  const inj = gameHotkeyJs(), fd = fs.openSync(file, 'r'), buf = Buffer.alloc(Math.min(65536, st.size));
+  let n = 0; try { n = fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
+  const head = buf.toString('latin1', 0, n), mm = /<head[^>]*>/i.exec(head) || /<html[^>]*>/i.exec(head), at = mm ? mm.index + mm[0].length : 0;
+  res.writeHead(200, { ...hdr, 'content-type': type, 'content-length': st.size + Buffer.byteLength(inj, 'latin1') });
+  res.write(Buffer.from(head.slice(0, at) + inj + head.slice(at), 'latin1'));
+  if (st.size > n) fs.createReadStream(file, { start: n }).on('error', () => res.destroy()).pipe(res); else res.end();
 }
 
 // ---------- login / sign-up / guest ----------
