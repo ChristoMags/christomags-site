@@ -5,7 +5,7 @@ function combo(e){if(/^(Control|Shift|Alt|Meta)(Left|Right)$/.test(e.code))retur
 function host(u){try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return u}}
 function link(){return document.querySelector('link[rel~="icon"]')}
 function build(){ov=document.createElement('div');ov.id='__hk';ov.style.cssText='position:fixed;inset:0;z-index:2147483000;background:#fff;display:none';
-fr=document.createElement('iframe');fr.setAttribute('sandbox',SB);fr.setAttribute('allow','fullscreen; autoplay; clipboard-write');fr.style.cssText='position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff';fr.src=C.direct?C.url:'/p/'+encodeURIComponent(C.url);ov.appendChild(fr);
+fr=document.createElement('iframe');fr.setAttribute('sandbox',SB);fr.setAttribute('allow','fullscreen; autoplay; clipboard-write');fr.style.cssText='position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff';fr.src=C.direct?C.url:C.sj?'/sj/frame':'/p/'+encodeURIComponent(C.url);ov.appendChild(fr);
 if(C.direct){var z=document.createElement('div');z.title='Back';z.style.cssText='position:absolute;left:0;bottom:0;width:28px;height:28px;cursor:pointer;z-index:2';z.onclick=toggle;ov.appendChild(z)} // a site we cannot hear keys from: this corner brings the page back
 document.body.appendChild(ov)}
 function toggle(){on=!on;if(on){try{if(document.fullscreenElement)document.exitFullscreen()}catch(x){}if(!ov)build();[].forEach.call(document.querySelectorAll('video,audio'),function(m){try{m.pause()}catch(e){}});
@@ -17,5 +17,6 @@ function sendHot(){try{if(G&&G.contentWindow)G.contentWindow.postMessage({dusk:'
 if(G)G.addEventListener('load',sendHot);
 window.addEventListener('message',function(e){var d=e.data;if(off())return;if(G&&e.source===G.contentWindow&&e.origin===ORIGIN&&d&&typeof d==='object'){if(d.dusk==='ready')sendHot();else if(d.dusk==='panic')toggle();return}
 if(!fr||e.source!==fr.contentWindow||e.origin!==ORIGIN||!d||typeof d!=='object')return;
-if(d.dusk==='panic')toggle();else if(d.dusk==='nav'){pTitle=String(d.title||'').slice(0,100);if(on&&pTitle)document.title=pTitle;if(on)try{fr.focus();fr.contentWindow.focus()}catch(x){}try{fr.contentWindow.postMessage({dusk:'cmd',op:'hotkey',key:C.key},ORIGIN)}catch(x){}}});
+if(d.dusk==='ready'){try{fr.contentWindow.postMessage({dusk:'cmd',op:'hotkey',key:C.key},ORIGIN);fr.contentWindow.postMessage({dusk:'cmd',op:'go',url:C.url},ORIGIN)}catch(x){}}
+else if(d.dusk==='panic')toggle();else if(d.dusk==='nav'){pTitle=String(d.title||'').slice(0,100);if(on&&pTitle)document.title=pTitle;if(on)try{fr.focus();fr.contentWindow.focus()}catch(x){}try{fr.contentWindow.postMessage({dusk:'cmd',op:'hotkey',key:C.key},ORIGIN)}catch(x){}}});
 })()

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<title>Browse (Scramjet)</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#0d1017;color:#e8ecf5;font:14px system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+form{display:flex;gap:6px;align-items:center;padding:8px 10px;background:#141a28;border-bottom:1px solid #2c3550}
+button,a.b{background:#1b2233;color:#e8ecf5;border:1px solid #2c3550;border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit;text-decoration:none}
+button:hover,a.b:hover{border-color:#6d8dff}
+button.go{background:#6d8dff;border-color:#6d8dff;color:#0d1017;font-weight:600}
+input{flex:1;min-width:0;background:#0d1017;color:#e8ecf5;border:1px solid #2c3550;border-radius:8px;padding:8px 12px;font:inherit}
+input:focus{outline:none;border-color:#6d8dff}
+#st{padding:6px 12px;color:#9aa3b8;font-size:13px;background:#10151f;border-bottom:1px solid #252d44}
+#st.err{color:#ff8a8a}
+iframe{flex:1;width:100%;border:0;background:#fff}
+#pn{position:fixed;inset:0;z-index:99;background:#fff}
+#pn iframe{width:100%;height:100%}
+#pn i{position:absolute;left:0;bottom:0;width:28px;height:28px;cursor:pointer;z-index:2}
+</style></head><body>
+<form id="f" autocomplete="off"><a class="b" id="home" title="Back to the site">Home</a><a class="b" id="classic" title="Use the older proxy instead" style="font-size:12px">Classic</a><button type="button" id="bk" title="Back">&larr;</button><button type="button" id="fw" title="Forward">&rarr;</button><button type="button" id="rl" title="Reload">&#8635;</button><input id="u" type="text" placeholder="Search DuckDuckGo or enter a URL" spellcheck="false" autocapitalize="off"><button class="go" type="submit">Go</button></form>
+<div id="st">Starting...</div>
+<iframe id="fr" title="Page" allow="fullscreen *; autoplay *; clipboard-write *"></iframe>
+<div id="pn" hidden></div>
+<script src="/sj/static/scramjet.js"></script>
+<script src="/sj/static/controller.api.js"></script>
+<script>{{{script}}}</script>
+</body></html>

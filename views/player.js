@@ -32,6 +32,33 @@ function paintSeek(){var d=v.duration||0,p=d?v.currentTime/d*100:0,b=0;
 seek.addEventListener('input',function(){dragging=true;paintSeek()});
 seek.addEventListener('change',function(){if(v.duration)v.currentTime=seek.value/1000*v.duration;dragging=false});
 
+// preview picture above the seek bar, when the page supplies frames (data-storyboard, made by lib/storyboard.js)
+(function(){
+var sb=null;try{sb=JSON.parse(v.dataset.storyboard||'null')}catch(e){}
+if(!sb||!sb.sheets||!sb.sheets.length)return;
+var THUMB=13,scale=sb.size/Math.max(sb.w,sb.h),per=sb.cols*sb.rows,sheets={},want=0,over=false,timer;
+var tip=el('div','pl-tip'),pic=el('div','pl-tip-pic'),lab=el('div','pl-tip-time');tip.hidden=true;tip.append(pic,lab);bar.appendChild(tip);
+pic.style.width=Math.round(sb.w*scale)+'px';pic.style.height=Math.round(sb.h*scale)+'px';
+function draw(){var n=Math.floor(want/per),i=want%per,s=sheets[n],ok=!!s&&s.ok;pic.classList.toggle('on',ok);if(!ok){pic.style.backgroundImage='';return}
+ pic.style.backgroundImage='url("'+s.img.src+'")';
+ pic.style.backgroundSize=s.img.naturalWidth*scale+'px '+s.img.naturalHeight*scale+'px'; // the real size: the last sheet can be cut short
+ pic.style.backgroundPosition=-(i%sb.cols)*sb.w*scale+'px '+-Math.floor(i/sb.cols)*sb.h*scale+'px'}
+function fetchSheet(n){if(sheets[n])return;var s=sheets[n]={img:new Image(),ok:false};
+ s.img.onload=function(){s.ok=true;draw()};s.img.onerror=function(){setTimeout(function(){delete sheets[n]},5000)}; // no picture: the time still shows, and it may try again later
+ s.img.src=sb.sheets[n]}
+function show(p){if(!v.duration)return;p=Math.round(Math.max(0,Math.min(1,p))*1000)/1000;var t=p*v.duration; // the same steps as the slider, so the time shown is where a click lands
+ tip.hidden=false;lab.textContent=fmt(t);want=Math.min(sb.count-1,Math.floor(t/sb.every));draw();
+ clearTimeout(timer);timer=setTimeout(function(){fetchSheet(Math.floor(want/per))},60); // sweeping across does not load every sheet on the way
+ var r=seek.getBoundingClientRect(),b=bar.getBoundingClientRect(),x=r.left+THUMB/2+p*(r.width-THUMB)-b.left-bar.clientLeft,w=tip.offsetWidth;
+ tip.style.left=Math.max(0,Math.min(bar.clientWidth-w,x-w/2))+'px'}
+function hide(){tip.hidden=true;clearTimeout(timer)}
+seek.addEventListener('pointermove',function(e){over=true;var r=seek.getBoundingClientRect();show((e.clientX-r.left-THUMB/2)/(r.width-THUMB))});
+seek.addEventListener('pointerleave',function(){over=false;if(!dragging)hide()});
+seek.addEventListener('pointercancel',function(){over=false;hide()});
+seek.addEventListener('input',function(){show(seek.value/1000)}); // dragging, also with a finger
+seek.addEventListener('change',function(){if(!over)hide()});
+})();
+
 function toggle(){if(v.paused||v.ended)v.play().catch(function(){});else v.pause()}
 function paintPlay(){var on=!v.paused&&!v.ended;play.innerHTML=on?I.pause:I.play;play.title=on?'Pause (K)':'Play (K)';play.setAttribute('aria-label',play.title);big.hidden=on;box.classList.toggle('paused',!on);wake()}
 ['play','pause','ended'].forEach(function(n){v.addEventListener(n,paintPlay)});

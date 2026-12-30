@@ -13,6 +13,8 @@ before(async () => {
   fs.writeFileSync(site.file('games', 'plain.html'), '<!doctype html><html><head><title>plain</title></head><body>hi</body></html>');
   fs.writeFileSync(site.file('games', 'folder', 'index.html'), '<html><head><title>f</title></head></html>');
   fs.writeFileSync(site.file('games', 'folder', 'data.bin'), BIG_TAIL);
+  fs.mkdirSync(site.file('games', 'Papers Please'), { recursive: true }); fs.writeFileSync(site.file('games', 'Papers Please', 'index.html'), '<!doctype html><html><head><title>pp</title></head><body>pp</body></html>');
+  fs.writeFileSync(site.file('games', 'eaglercraft-x.html'), '<!doctype html><html><head><title>e</title></head><body>e</body></html>');
   fs.writeFileSync(site.file('games', 'big.html'), Buffer.concat([Buffer.from('<!doctype html><head><title>big</title></head><body>'), Buffer.alloc(200000, 0x61), BIG_TAIL]));
 });
 after(() => site.remove());
@@ -46,3 +48,22 @@ test('other files in a game folder are left alone, and an unchanged page answers
   const again = await kid.get('/games/raw/plain', { 'if-modified-since': first.headers['last-modified'] });
   assert.equal(again.status, 304);
 });
+
+test('Eaglercraft pages get the mouse-jump filter, other games do not', async () => {
+  const e = await kid.get('/games/raw/eaglercraft-x'), p = await kid.get('/games/raw/plain');
+  assert.equal(e.status, 200);
+  assert.ok(e.text.includes('movementX'), 'Eaglercraft has the filter');
+  assert.ok(!p.text.includes('movementX'), 'other games do not');
+  assert.ok(e.text.includes('DUSKWLD2') && !p.text.includes('DUSKWLD2'), 'only Eaglercraft gets the world export/import tab');
+});
+
+test('Games that keep save files get the export/import bridge (even with spaces in the name), others do not', async () => {
+  const kid = await site.signIn('kid');
+  const a = await kid.get('/games/raw/Papers%20Please/'), b = await kid.get('/games/raw/plain'), c = await kid.get('/games/raw/eaglercraft-x');
+  assert.ok(a.text.includes('__duskBridge'), 'a spaced folder name still gets it');
+  assert.ok(!b.text.includes('__duskBridge'), 'a game without save files does not');
+  assert.ok(!c.text.includes('__duskBridge'), 'eaglercraft-x is not in the save-file list');
+  const w = await kid.get('/games/play/Papers%20Please');
+  assert.ok(w.text.includes('id="sf"'), 'its page has the Save files button');
+});
+

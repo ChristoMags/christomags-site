@@ -20,6 +20,12 @@
 .pl input[type=range]::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:var(--ac);border:2px solid #fff}
 .pl-seek{display:block;width:100%}
 .pl-vol{width:74px}
+/* preview picture above the seek bar */
+.pl-tip{position:absolute;left:0;bottom:100%;margin-bottom:10px;border:1px solid var(--line);border-bottom:2px solid var(--ac);border-radius:10px;overflow:hidden;background:var(--p2);box-shadow:0 8px 24px rgba(3,5,10,.5);pointer-events:none;z-index:1}
+.pl-tip[hidden]{display:none}
+.pl-tip-pic{background-color:#000;background-repeat:no-repeat;opacity:.35;transition:opacity .15s}
+.pl-tip-pic.on{opacity:1}
+.pl-tip-time{padding:4px 8px;text-align:center;font-size:12.5px;font-weight:700;color:var(--tx);font-variant-numeric:tabular-nums}
 .pl-big{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:68px;height:68px;border-radius:50%;background:rgba(var(--acg),.88);color:#1b140d;box-shadow:0 6px 24px rgba(3,5,10,.5)}
 .pl-big:hover{color:#1b140d;background:var(--ac);filter:brightness(1.06)}
 .pl-big svg{width:30px;height:30px}

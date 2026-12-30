@@ -21,7 +21,7 @@ import * as ud from './lib/userdata.js';
 import * as extras from './lib/extras.js';
 import { playlistSection, playlistPage, watchExtras, favStar } from './lib/playlists.js';
 import { createStatus, validWebhook } from './lib/discord.js';
-import { saveHandle, fileHandle, FILE_GAMES, fileSavesBar, fileSavesScript, syncScript, GAME_SAVES, IDB_GAMES, renameSaves } from './lib/saves.js';
+import { saveHandle, fileHandle, FILE_GAMES, isFileGame, saveKey, fileSavesBar, fileSavesScript, syncScript, GAME_SAVES, IDB_GAMES, renameSaves } from './lib/saves.js';
 import { idbSyncScript } from './lib/idbsync.js';
 import { DB_GAMES, dbLoaderPage, dbGameScript, dbWrapperScript } from './lib/dbsync.js';
 import { DIALOG_JS } from './lib/dialog.js';
@@ -29,8 +29,12 @@ import { dataFile } from './lib/paths.js';
 import { noteError } from './lib/health.js';
 import * as backup from './lib/backup.js';
 import * as movies from './lib/movies.js';
-import { browsePage, startCode } from './lib/browse.js';
+import { browsePage, startCode, takeStart } from './lib/browse.js';
+import { storyboardOf } from './lib/storyboard.js';
 import { isPrivate, isVisitorHeader, siteAddresses, fromOwnPage, guardedLookup, blockedSubrequest } from './lib/guard.js';
+import { blockedUrl } from './lib/adblock.js';
+import { scramjetHandle, isScramjetPath, scramjetInstalled } from './lib/scramjet.js';
+import { wispUpgrade } from './lib/wisp.js';
 
 // ---------- config ----------
 let cfg;
@@ -238,6 +242,7 @@ async function proxy(req, res, sid, target, id, ip) {
   let u;
   try { u = new URL(target); await assertAllowed(u); }
   catch (e) { return send(res, 400, `<h3>Blocked</h3><p>${esc(e.message)}</p><a href="/">Back</a>`); }
+  if (cfg.adblock !== false && blockedUrl(u.href)) { res.writeHead(403, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return res.end('Blocked as an ad or tracker'); }
 
   const headers = {};
   for (const [k, v] of Object.entries(req.headers)) if (!SKIP_REQ.has(k) && !isVisitorHeader(k)) headers[k] = v;
@@ -299,7 +304,7 @@ async function ytInfo(vid) {
   if (c && c.exp >= Date.now()) return c;
   if (!ytPending.has(vid)) ytPending.set(vid, (async () => {
     const info = JSON.parse(await ytRun(['-J', '--no-playlist', '--no-warnings', '-f', 'best[ext=mp4][height<=720]/best[ext=mp4]/best', 'https://www.youtube.com/watch?v=' + vid]));
-    const n = { url: info.url, title: info.title || vid, exp: Date.now() + 30 * 60e3 };
+    const n = { url: info.url, title: info.title || vid, storyboard: storyboardOf(info, thumbUrl), exp: Date.now() + 30 * 60e3 };
     if (!n.url) throw new Error('No playable format found');
     ytCache.set(vid, n); return n;
   })().finally(() => ytPending.delete(vid)));
@@ -394,6 +399,7 @@ async function ytHandle(req, res, url, id, ip) {
       const px = id.guest ? { button: '', after: '' } : watchExtras(id.name, vid, c.title, url.searchParams.get('l') || '');
       return page(view('youtube-watch.html', {
   videoId: vid,
+  storyboard: c.storyboard ? JSON.stringify(c.storyboard) : '',
   resumeScript: resume,
   title: c.title,
   favoriteButton: star,
@@ -469,14 +475,14 @@ function gamesHandle(req, res, url, id, ip) {
   gameCss: GAME_WRAP_CSS + ':root{--ac:' + accentOf(id) + '}',
   dialogScript: DIALOG_JS,
   title2: g.title,
-  saveFilesButton: FILE_GAMES.has(g.id) ? fileSavesBar : '',
+  saveFilesButton: isFileGame(g.id) ? fileSavesBar : '',
   saveStatus: GAME_SAVES[g.id] ? '<span id="svm" style="color:#8b93a8;font-size:13px"></span><button id="sv" type="button" title="Upload your progress to your account now"><i class="ph ph-floppy-disk"></i> Save</button>' : '',
   frameAttr: IDB_GAMES.has(g.id) || DB_GAMES[g.id] ? 'data-src' : 'src',
   gameUrl: g.link ? esc(enc(g.link)) : '/games/raw/' + encodeURIComponent(g.id) + (g.folder ? '/' : ''),
   pingScript: PING_JS,
   hideKey: hideKeyJs(id),
   playtimeScript: id.guest ? '' : `<script>(function(){var u='/games/ping?g='+encodeURIComponent(${JSON.stringify(g.id)});function p(){if(!document.hidden)fetch(u,{method:'POST'}).catch(function(){})}p();setInterval(p,30000)})()</script>`,
-  saveFilesScript: FILE_GAMES.has(g.id) ? fileSavesScript(g.id) : '',
+  saveFilesScript: isFileGame(g.id) ? fileSavesScript(saveKey(g.id)) : '',
   syncScript: IDB_GAMES.has(g.id) ? idbSyncScript(g.id) : DB_GAMES[g.id] ? dbWrapperScript(g.id, SPLIT ? SPLIT.content : '') : '',
   saveButtonScript: GAME_SAVES[g.id] ? `<script>(function(){var b=document.getElementById('sv'),m=document.getElementById('svm'),M={saved:'Saved to your account ✓',nochange:'Already up to date ✓',empty:'Nothing to save yet — save in the game first',off:'Saving is not turned on for your account',busy:'Still saving…',error:'Could not save — try again',unavailable:'Game is still loading',toobig:'Your save is too big to upload (over 90 MB)'};
 b.onclick=async function(){b.disabled=true;m.textContent='Saving…';var r;try{var w=document.getElementById('g').contentWindow,f=window.__idbPush||(w&&w.__syncPush);r=f?await f():'unavailable'}catch(e){r='error'}m.textContent=M[r]||'';b.disabled=false;clearTimeout(b.t);b.t=setTimeout(function(){m.textContent=''},6000)}})()</script>` : ''
@@ -521,12 +527,14 @@ b.onclick=async function(){b.disabled=true;m.textContent='Saving…';var r;try{v
 // A game page runs inside the wrapper page, so keys pressed in it never reach the wrapper: this small script passes up the one hide-key combination.
 const GAME_BOOT = Date.now();
 const gameHotkeyJs = () => '<script>' + view('game-hotkey.js', { mainJs: JSON.stringify(SPLIT ? SPLIT.main : '') }) + '</script>';
+// The game a file belongs to: the folder name, or the file name without .html (games/<id>.html, games/<id>/...)
+const gameIdOf = (file) => { const rel = path.relative(fileURLToPath(GAMES_DIR), typeof file === 'string' ? file : fileURLToPath(file)).split(path.sep)[0]; return rel.replace(/\.html?$/i, ''); };
 // Sends an HTML game file with that script added right after <head>, without reading the whole (possibly huge) file into memory.
 function sendGameHtml(req, res, file, st, type) {
   const lm = Math.max(st.mtimeMs, GAME_BOOT), ims = Date.parse(req.headers['if-modified-since'] || ''); // a copy cached before this script existed is never reused
   const hdr = { 'cache-control': 'private, no-cache', 'last-modified': new Date(lm).toUTCString(), 'referrer-policy': 'no-referrer' };
   if (ims && Math.floor(lm / 1000) <= Math.floor(ims / 1000)) { res.writeHead(304, hdr); return res.end(); }
-  const inj = gameHotkeyJs(), fd = fs.openSync(file, 'r'), buf = Buffer.alloc(Math.min(65536, st.size));
+  const href = String(file.href || file), inj = gameHotkeyJs() + (/eaglercraft/i.test(href) ? '<script>' + view('mouse-fix.js') + '</script><script>' + view('world-backup.js') + '</script>' : '') + (isFileGame(gameIdOf(file)) ? '<script>' + view('save-bridge.js') + '</script>' : ''), fd = fs.openSync(file, 'r'), buf = Buffer.alloc(Math.min(65536, st.size));
   let n = 0; try { n = fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
   const head = buf.toString('latin1', 0, n), mm = /<head[^>]*>/i.exec(head) || /<html[^>]*>/i.exec(head), at = mm ? mm.index + mm[0].length : 0;
   res.writeHead(200, { ...hdr, 'content-type': type, 'content-length': st.size + Buffer.byteLength(inj, 'latin1') });
@@ -621,7 +629,7 @@ process.on('uncaughtException', (e) => console.error('uncaught:', e.stack || e.m
 process.on('unhandledRejection', (e) => console.error('unhandled rejection:', e && (e.stack || e.message) || e));
 setBannerSource(() => data.settings().announcement);
 setThemeSource((name) => ud.themeOf(name));
-setPanicSource((id) => ({ ...(id.guest ? ud.DEFAULT_PANIC : ud.get(id.name).panic), content: SPLIT ? SPLIT.content : '' }));
+setPanicSource((id) => ({ ...(id.guest ? ud.DEFAULT_PANIC : ud.get(id.name).panic), content: SPLIT ? SPLIT.content : '', sj: sjOn() }));
 const status = createStatus({
   getUrl: () => cfg.discordWebhook, getPublicUrl: () => cfg.publicUrl, isShutdown: () => adminState.shutdown,
   counts: () => { const now = Date.now(); let accounts = 0, guests = 0; for (const p of data.presence.values()) if (now - (p.seen || 0) < 90e3) p.guest ? guests++ : accounts++; return { accounts, guests }; },
@@ -664,6 +672,28 @@ adminState.reload = () => { console.log('Reload requested from the admin panel')
 adminState.stale = () => { try { for (const d of ['.', 'lib', 'public', 'views']) for (const f of fs.readdirSync(new URL('./' + d + '/', import.meta.url))) if ((d === 'views' || f.endsWith('.js')) && fs.statSync(new URL('./' + d + '/' + f, import.meta.url)).mtimeMs > startedAt + 1000) return true; } catch {} return false; };
 
 movies.start(cfg);
+
+// The Scramjet page (/sj/): what it is told about this site, and the WebSocket it uses to reach other websites (see lib/wisp.js).
+const sjOn = () => cfg.scramjet !== false && scramjetInstalled() && !UPSTREAM; // Scramjet is the engine for Browse, the hide key and the other proxy uses
+const sjOptions = (url, id, sid) => ({ adblock: cfg.adblock !== false, panic: id && !id.guest ? ud.get(id.name).panic : ud.DEFAULT_PANIC, start: url.searchParams.get('s') ? takeStart(url.searchParams.get('s'), sid) : '', main: SPLIT ? SPLIT.main + '/' : '/', unavailable: UPSTREAM ? 'The Scramjet page does not work while the site uses an upstream proxy.' : '' });
+function onUpgrade(req, socket, head) {
+  const bad = (code, msg) => { try { socket.end(`HTTP/1.1 ${code} ${msg}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); } catch {} };
+  try {
+    const url = new URL(req.url, 'http://x'), host = req.headers.host;
+    if (!/^\/sj\/wisp\/?$/.test(url.pathname) || UPSTREAM) return bad(404, 'Not Found');
+    const onContent = !!SPLIT && host === SPLIT.contentHost;
+    if (SPLIT && host === SPLIT.mainHost) return bad(404, 'Not Found'); // with two addresses it lives on the content one only
+    let origin = ''; try { origin = new URL(req.headers.origin || '').host; } catch {}
+    if (!origin || origin !== host) return bad(403, 'Forbidden'); // only the site's own page may open it
+    const ss = onContent ? signedSession(cookieOf(req, 'csess')?.[1], 'content') : getSession(req);
+    const id = ss && data.identityOf(ss.sess);
+    if (!id) return bad(401, 'Unauthorized');
+    if (adminState.shutdown && !id.admin) return bad(403, 'Forbidden');
+    if (!data.access(id, 'proxy').ok) return bad(403, 'Forbidden');
+    if (!SPLIT && id.admin && !cfg.allowSharedOrigin) return bad(403, 'Forbidden');
+    wispUpgrade(req, socket, head, { user: id.name || 'guest', allowPrivate: !!cfg.allowPrivateTargets, adblock: cfg.adblock !== false });
+  } catch (e) { console.error(e); bad(500, 'Server Error'); }
+}
 
 http.createServer(async (req, res) => {
   try {
@@ -730,8 +760,9 @@ http.createServer(async (req, res) => {
     if (onContent) { // only the routes below: /go, /games/raw/ and the proxy
       if (path0 === '/go') return redirect(res, SPLIT.main + req.url); // searches start from the main address (the Browse page)
       else if (path0.startsWith('/games/raw/')) { if (!need('games')) return; return gamesHandle(req, res, url, id, ip); }
+      else if (isScramjetPath(path0)) { if (!need('proxy')) return; return scramjetHandle(req, res, url, sjOptions(url, id, sid)); }
       else return proxyRoutes();
-    } else if (split && (path0.startsWith(P) || path0.startsWith('/games/raw/'))) {
+    } else if (split && (path0.startsWith(P) || path0.startsWith('/games/raw/') || isScramjetPath(path0))) {
       return handOff(res, sid, req.url);
     }
 
@@ -759,10 +790,14 @@ http.createServer(async (req, res) => {
       if (!t) return redirect(res, '/');
       const isUrl = /^[a-z]+:\/\//i.test(t) || /^[\w.-]+\.\w{2,}(\/|$|:)/.test(t);
       if (!isUrl) data.logAct(id.name, 'search', t, ip);
-      if (!/^[a-z]+:\/\//i.test(t)) t = isUrl ? 'https://' + t : 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(t);
+      if (!/^[a-z]+:\/\//i.test(t)) t = isUrl ? 'https://' + t : 'https://duckduckgo.com/?q=' + encodeURIComponent(t);
       return redirect(res, '/browse?s=' + startCode(t, sid)); // the address never appears in the browser's history: the page opens inside /browse
     }
-    if (path0 === '/browse') { if (!need('proxy') || sharedOriginBlocked(res, id, !SPLIT)) return; return send(res, 200, browsePage(id, url.searchParams.get('s') || '', sid, SPLIT ? SPLIT.content : '')); }
+    if (isScramjetPath(path0)) { if (!need('proxy') || sharedOriginBlocked(res, id, !SPLIT)) return; return scramjetHandle(req, res, url, sjOptions(url, id, sid)); }
+    if (path0 === '/browse') {
+      if (!need('proxy') || sharedOriginBlocked(res, id, !SPLIT)) return;
+      return send(res, 200, browsePage(id, url.searchParams.get('s') || '', sid, SPLIT ? SPLIT.content : '', sjOn() && !url.searchParams.has('classic')));
+    }
     if (path0.startsWith('/api/savefile/')) {
       if (!data.access(id, 'games').ok || !data.access(id, 'saves').ok) return json(res, { error: 'Game saving is not enabled for your account.' }, 403);
       return await fileHandle(req, res, url, id);
@@ -797,7 +832,7 @@ http.createServer(async (req, res) => {
       return proxy(req, res, sid, target, id, ip);
     }
   } catch (e) { console.error(e); if (!res.headersSent) send(res, 500, 'Server error'); else res.end(); }
-}).listen(PORT, HOST, () => {
+}).on('upgrade', onUpgrade).listen(PORT, HOST, () => {
   console.log(`Proxy running at http://${HOST}:${PORT}  (${UPSTREAM ? 'upstream: ' + UPSTREAM.replace(/\/\/.*@/, '//***@') : 'direct'})`);
   status.start();
   telemetry.start();

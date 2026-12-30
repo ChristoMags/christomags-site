@@ -30,7 +30,7 @@ before(async () => {
   if (skip) return;
   target = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(q.url === '/b' ? '<title>Page B</title><p>second</p>' : '<title>Page A</title><a id="l" href="/b">go to b</a>'); });
   await new Promise((ok) => target.listen(0, '127.0.0.1', ok)); tport = target.address().port;
-  site = await startSite({ allowPrivateTargets: true, publicUrl: (p) => `http://app.localhost:${p}`, contentUrl: (p) => `http://p.app.localhost:${p}` });
+  site = await startSite({ allowPrivateTargets: true, scramjet: false, publicUrl: (p) => `http://app.localhost:${p}`, contentUrl: (p) => `http://p.app.localhost:${p}` });
   const kid = await site.signIn('kid');
   await kid.post('/api/me/panic', { key: 'Alt+KeyQ', url: `http://127.0.0.1:${tport}/b` });
   const port = await freePort(); profile = fs.mkdtempSync(path.join(os.tmpdir(), 'browse-profile-'));

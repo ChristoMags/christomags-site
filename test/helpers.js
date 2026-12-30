@@ -16,7 +16,7 @@ const freePort = () => new Promise((ok) => { const s = net.createServer().listen
 
 export async function startSite(config = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'site-test-'));
-  for (const f of ['server.js', 'package.json', 'lib', 'views', 'public', 'node_modules']) fs.cpSync(path.join(SRC, f), path.join(dir, f), { recursive: true });
+  for (const f of ['server.js', 'package.json', 'lib', 'views', 'public', 'node_modules', 'vendor']) if (fs.existsSync(path.join(SRC, f))) fs.cpSync(path.join(SRC, f), path.join(dir, f), { recursive: true });
   fs.mkdirSync(path.join(dir, 'data'));
   const port = await freePort(), salt = crypto.randomBytes(16), sessionSecret = crypto.randomBytes(32).toString('hex');
   fs.writeFileSync(path.join(dir, 'data', 'config.json'), JSON.stringify({ passwordSalt: salt.toString('hex'), passwordHash: crypto.scryptSync(INVITE, salt, 64).toString('hex'), sessionSecret, port, ...Object.fromEntries(Object.entries(config).map(([k, v]) => [k, typeof v === 'function' ? v(port) : v])) }));

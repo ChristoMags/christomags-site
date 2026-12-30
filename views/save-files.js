@@ -33,4 +33,16 @@ async function show(){
     up.disabled=false;if(st.textContent.indexOf('✓')>0)load()};
   document.body.append(pn);load();
 }
+// The game inside the frame (Eaglercraft's "Worlds" tab) cannot reach the account itself, so it asks this page to list, store and fetch its world files.
+var gf=document.getElementById('g');
+window.addEventListener('message',async function(e){var d=e.data;if(!gf||e.source!==gf.contentWindow||!d||d.dusk!=='ws')return;
+  function re(x,t){x.dusk='ws';x.re=d.id;e.source.postMessage(x,'*',t||[])}
+  var nm=encodeURIComponent(String(d.name||''));
+  try{
+    if(d.op==='ping')return re({ok:true});
+    if(d.op==='list'){var r=await fetch(A,{credentials:'same-origin'}),j=await r.json();return re(r.ok?{ok:true,files:j.files}:{ok:false,error:j.error||'Saving is not available'})}
+    if(d.op==='put'){if(!(d.data instanceof ArrayBuffer))return re({ok:false,error:'bad data'});var r2=await fetch(A+'/'+nm,{method:'PUT',credentials:'same-origin',body:d.data}),j2={};try{j2=await r2.json()}catch(x){}return re(r2.ok?{ok:true,name:j2.name,replaced:!!j2.replaced}:{ok:false,error:j2.error||'Upload failed ('+r2.status+')'})}
+    if(d.op==='get'){var r3=await fetch(A+'/'+nm,{credentials:'same-origin'});if(!r3.ok)return re({ok:false,error:'File not found'});var b=await r3.arrayBuffer();return re({ok:true,data:b},[b])}
+  }catch(x){re({ok:false,error:'Could not reach the site'})}
+});
 document.getElementById('sf').onclick=show})()

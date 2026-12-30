@@ -27,7 +27,7 @@ before(async () => {
   });
   await new Promise((r) => target.listen(0, '127.0.0.1', r));
   base = 'http://127.0.0.1:' + target.address().port;
-  site = await startSite({ allowPrivateTargets: true }); // only so the test can use a website on this computer
+  site = await startSite({ allowPrivateTargets: true, scramjet: false }); // only so the test can use a website on this computer
   kid = await site.signIn('kid');
 });
 after(async () => { await site.remove(); target.close(); });

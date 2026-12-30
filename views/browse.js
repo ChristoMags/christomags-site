@@ -2,15 +2,17 @@
 var SB='allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock allow-presentation',AL='fullscreen; autoplay; clipboard-write; gamepad';
 var $=function(i){return document.getElementById(i)},U=$('bu'),E=$('be'),X=$('bx'),T=$('bt'),PN=$('bn'),M=$('bm'),POP=$('bp'),STAR=$('bs');
 var tabs=[],cur=null,N=0,pf=null,pTitle='',on=false,saved={title:'',icon:null};
-function target(raw){raw=raw.trim();if(!raw)return'';if(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw))return raw;if(/^[\w.-]+\.\w{2,}(\/|$|:)/.test(raw))return'https://'+raw;return'https://html.duckduckgo.com/html/?q='+encodeURIComponent(raw)}
+function target(raw){raw=raw.trim();if(!raw)return'';if(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw))return raw;if(/^[\w.-]+\.\w{2,}(\/|$|:)/.test(raw))return'https://'+raw;return'https://duckduckgo.com/?q='+encodeURIComponent(raw)}
 function host(u){try{return new URL(u).hostname.replace(/^www\./,'')}catch(e){return u}}
 function mkFrame(src){var f=document.createElement('iframe');f.setAttribute('sandbox',SB);f.setAttribute('allow',AL);if(src)f.src='/p/'+encodeURIComponent(src);return f}
-function mkPanic(){pf=mkFrame(PANIC.direct?'':PANIC.url);if(PANIC.direct)pf.src=PANIC.url;PN.appendChild(pf);if(PANIC.direct){var z=document.createElement('div');z.title='Back';z.style.cssText='position:absolute;left:0;bottom:0;width:28px;height:28px;cursor:pointer;z-index:2';z.onclick=toggle;PN.appendChild(z);pf.z=z}}
+function mkPanic(){pf=mkFrame(PANIC.direct||C.sj?'':PANIC.url);if(PANIC.direct)pf.src=PANIC.url;else if(C.sj)pf.src='/sj/frame';PN.appendChild(pf);if(PANIC.direct){var z=document.createElement('div');z.title='Back';z.style.cssText='position:absolute;left:0;bottom:0;width:28px;height:28px;cursor:pointer;z-index:2';z.onclick=toggle;PN.appendChild(z);pf.z=z}}
 function dropPanic(){if(pf){pf.remove();if(pf.z)pf.z.remove();pf=null;pTitle=''}}
 function post(f,m){try{f.contentWindow.postMessage(m,CONTENT)}catch(e){}}
 // ---- tabs: each one is its own frame, so switching keeps every page as it was ----
 function addTab(url){var t={id:++N,f:mkFrame(''),url:'',title:''};t.f.hidden=true;X.appendChild(t.f);tabs.push(t);pick(t);if(url)load(t,url);return t}
-function load(t,raw){var u=target(raw);if(!u)return;t.url=u;t.title=host(u);t.f.src='/p/'+encodeURIComponent(u);pick(t)}
+function load(t,raw){var u=target(raw);if(!u)return;t.url=u;t.title=host(u);
+  if(C.sj){if(t.ready)post(t.f,{dusk:'cmd',op:'go',url:u});else{t.pending=u;if(!t.booted){t.booted=true;t.f.src='/sj/frame'}}} // Scramjet: the frame page starts once, then is told where to go
+  else t.f.src='/p/'+encodeURIComponent(u);pick(t)}
 function pick(t){cur=t;tabs.forEach(function(x){x.f.hidden=x!==t||!x.url});E.hidden=!!t.url;U.value=t.url;draw();if(!t.url&&!on)U.focus()}
 function closeTab(t){var i=tabs.indexOf(t);tabs.splice(i,1);t.f.remove();if(!tabs.length)return addTab('');if(cur===t)pick(tabs[Math.min(i,tabs.length-1)]);else draw()}
 function draw(){T.textContent='';tabs.forEach(function(t){var d=document.createElement('div');d.className='bt'+(t===cur?' on':'');var s=document.createElement('span');s.textContent=t.title||'New tab';var x=document.createElement('b');x.textContent='\u00d7';x.title='Close tab';
@@ -41,13 +43,19 @@ function tellKey(t){post(t.f,{dusk:'cmd',op:'hotkey',key:PANIC.key})}
 // ---- what the frames tell us (they are on another address, so this is the only way to see them) ----
 window.addEventListener('message',function(e){var d=e.data;if(e.origin!==CONTENT||!d||typeof d!=='object')return;
 if(d.dusk==='panic'&&(e.source===(pf&&pf.contentWindow)||tabs.some(function(t){return t.f.contentWindow===e.source})))return toggle();
+if(d.dusk==='ready'&&pf&&e.source===pf.contentWindow){post(pf,{dusk:'cmd',op:'hotkey',key:PANIC.key});post(pf,{dusk:'cmd',op:'go',url:PANIC.url});return}
+if(d.dusk==='ready'){var rt=tabs.filter(function(x){return x.f.contentWindow===e.source})[0];if(rt){rt.ready=true;tellKey(rt);if(rt.pending){var pu=rt.pending;rt.pending='';post(rt.f,{dusk:'cmd',op:'go',url:pu})}}return}
 if(d.dusk!=='nav'||typeof d.url!=='string')return;
 if(pf&&e.source===pf.contentWindow){pTitle=String(d.title||'').slice(0,100);if(on&&pTitle)document.title=pTitle;post(pf,{dusk:'cmd',op:'hotkey',key:PANIC.key});return}
 var t=tabs.filter(function(x){return x.f.contentWindow===e.source})[0];if(!t)return;
 t.url=d.url;t.title=String(d.title||'').slice(0,100)||host(d.url);if(t===cur)U.value=d.url;draw();post(t.f,{dusk:'cmd',op:'hotkey',key:PANIC.key})});
 $('bgo').onsubmit=function(e){e.preventDefault();if(!U.value.trim())return;load(cur||addTab(''),U.value)};
 function cmd(op){if(cur&&cur.url)post(cur.f,{dusk:'cmd',op:op})}
+if(C.sj){$('bj').href='/browse?classic=1';$('bj').textContent='Classic';$('bj').title='Switch to the older proxy (this tab bar then uses it)'}else{$('bj').href='/browse';$('bj').textContent='Scramjet';$('bj').title='Switch to the Scramjet engine (works better with heavy sites)'}
 $('bb').onclick=function(){cmd('back')};$('bf').onclick=function(){cmd('forward')};$('br').onclick=function(){cmd('reload')};
+function bar(h){document.body.classList.toggle('bhide',h);$('bs2').hidden=!h;POP.hidden=true;try{localStorage.setItem('browseBarHidden',h?'1':'')}catch(e){}}
+$('bh').onclick=function(){bar(true)};$('bs2').onclick=function(){bar(false)};
+try{if(localStorage.getItem('browseBarHidden'))bar(true)}catch(e){}
 try{history.replaceState(null,'','/browse')}catch(e){}
 addTab(C.start||'');
 if(PANIC.url)setTimeout(function(){if(!pf)mkPanic()},1500);
