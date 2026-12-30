@@ -99,3 +99,17 @@ test('a site with allowPrivateTargets off blocks local and private addresses and
     w.socket.destroy();
   } finally { await s2.remove(); }
 });
+
+test('the ad style sheets are compressed, only sent once, and each account can switch ad blocking off', async () => {
+  const k = await site.signIn('kid');
+  const gen = await k.get('/sj/cosmetic', { 'accept-encoding': 'gzip' });
+  assert.equal(gen.status, 200); assert.equal(gen.headers['content-encoding'], 'gzip');
+  const tag = gen.headers.etag; assert.ok(tag);
+  assert.equal((await k.get('/sj/cosmetic', { 'if-none-match': tag })).status, 304, 'unchanged: nothing sent again');
+  const host = await k.get('/sj/cosmetic?h=example.com'); assert.equal(host.status, 200);
+  assert.equal((await k.post('/api/me/adblock', { on: false })).status, 200);
+  const off = await k.get('/sj/cosmetic'); assert.equal(off.status, 200); assert.equal(off.text, '', 'switched off: no rules');
+  assert.notEqual(off.headers.etag, tag, 'and the browser is told it changed');
+  assert.equal((await k.post('/api/me/adblock', { on: true })).status, 200);
+  assert.ok((await k.get('/sj/cosmetic')).headers.etag === tag, 'back on: the rules are back');
+});

@@ -242,7 +242,7 @@ async function proxy(req, res, sid, target, id, ip) {
   let u;
   try { u = new URL(target); await assertAllowed(u); }
   catch (e) { return send(res, 400, `<h3>Blocked</h3><p>${esc(e.message)}</p><a href="/">Back</a>`); }
-  if (cfg.adblock !== false && blockedUrl(u.href)) { res.writeHead(403, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return res.end('Blocked as an ad or tracker'); }
+  if (adOn(id) && blockedUrl(u.href)) { res.writeHead(403, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return res.end('Blocked as an ad or tracker'); }
 
   const headers = {};
   for (const [k, v] of Object.entries(req.headers)) if (!SKIP_REQ.has(k) && !isVisitorHeader(k)) headers[k] = v;
@@ -675,7 +675,8 @@ movies.start(cfg);
 
 // The Scramjet page (/sj/): what it is told about this site, and the WebSocket it uses to reach other websites (see lib/wisp.js).
 const sjOn = () => cfg.scramjet !== false && scramjetInstalled() && !UPSTREAM; // Scramjet is the engine for Browse, the hide key and the other proxy uses
-const sjOptions = (url, id, sid) => ({ adblock: cfg.adblock !== false, panic: id && !id.guest ? ud.get(id.name).panic : ud.DEFAULT_PANIC, start: url.searchParams.get('s') ? takeStart(url.searchParams.get('s'), sid) : '', main: SPLIT ? SPLIT.main + '/' : '/', unavailable: UPSTREAM ? 'The Scramjet page does not work while the site uses an upstream proxy.' : '' });
+const adOn = (id) => cfg.adblock !== false && (!id || id.guest || ud.get(id.name).adblock !== false); // ad blocking: on for the site unless config.json turns it off, and per account
+const sjOptions = (url, id, sid) => ({ adblock: adOn(id), panic: id && !id.guest ? ud.get(id.name).panic : ud.DEFAULT_PANIC, start: url.searchParams.get('s') ? takeStart(url.searchParams.get('s'), sid) : '', main: SPLIT ? SPLIT.main + '/' : '/', unavailable: UPSTREAM ? 'The Scramjet page does not work while the site uses an upstream proxy.' : '' });
 function onUpgrade(req, socket, head) {
   const bad = (code, msg) => { try { socket.end(`HTTP/1.1 ${code} ${msg}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); } catch {} };
   try {
@@ -691,7 +692,7 @@ function onUpgrade(req, socket, head) {
     if (adminState.shutdown && !id.admin) return bad(403, 'Forbidden');
     if (!data.access(id, 'proxy').ok) return bad(403, 'Forbidden');
     if (!SPLIT && id.admin && !cfg.allowSharedOrigin) return bad(403, 'Forbidden');
-    wispUpgrade(req, socket, head, { user: id.name || 'guest', allowPrivate: !!cfg.allowPrivateTargets, adblock: cfg.adblock !== false });
+    wispUpgrade(req, socket, head, { user: id.name || 'guest', allowPrivate: !!cfg.allowPrivateTargets, adblock: () => adOn(id) });
   } catch (e) { console.error(e); bad(500, 'Server Error'); }
 }
 
